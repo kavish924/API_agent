@@ -29,10 +29,11 @@ def repo(root: Path, files: dict[str, str]) -> Path:
 
 
 @pytest.fixture(scope="module")
-def sandbox(tmp_path_factory: pytest.TempPathFactory) -> DockerSandbox:
+def sandbox(tmp_path_factory: pytest.TempPathFactory) -> Iterator[DockerSandbox]:
     box = DockerSandbox(tmp_path_factory.mktemp("sbx"), Limits(test_seconds=20))
     box.ensure_ready()
-    return box
+    yield box
+    box.close()
 
 
 @pytest.fixture(scope="module")

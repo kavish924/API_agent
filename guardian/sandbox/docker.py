@@ -76,6 +76,7 @@ class DockerSandbox:
     def __init__(self, work_dir: Path, limits: Limits | None = None) -> None:
         self.work_dir = work_dir
         self.limits = limits or Limits()
+        self._envs: dict[str, tuple[str, dict[str, Any]]] = {}
 
     # --- setup ------------------------------------------------------------------------
 
@@ -171,6 +172,20 @@ class DockerSandbox:
     def remove_volume(self, volume: str) -> None:
         _docker("volume", "rm", "-f", volume, check=False)
 
+    def shared_environment(
+        self, src: Path, pins: Sequence[str], cache_key: str
+    ) -> tuple[str, dict[str, Any]]:
+        """A venv built once per `cache_key` and reused (see `environment_key`)."""
+        if cache_key not in self._envs:
+            volume = f"gsbx-env-{cache_key}"
+            self._envs[cache_key] = (volume, self.install(src, volume, pins))
+        return self._envs[cache_key]
+
+    def close(self) -> None:
+        for volume, _ in self._envs.values():
+            self.remove_volume(volume)
+        self._envs.clear()
+
 
 def _tree(dest: Path, repo: Path, files: Mapping[str, str]) -> Path:
     if dest.exists():
@@ -204,6 +219,25 @@ def _new_keys(before: Sequence[Any], after: Sequence[Any]) -> list[Any]:
     return out
 
 
+PROJECT_FILES = ("pyproject.toml", "setup.py", "setup.cfg")
+
+
+def environment_key(src: Path, pins: Sequence[str]) -> str | None:
+    """A cache key for the venv built from `src`, or None when it must not be shared.
+
+    A repo installed only from requirement files gets the same venv as any other repo
+    with the same requirement files and pins; a project that is itself installed does
+    not, since its own code is built into the venv.
+    """
+    if any((src / name).is_file() for name in PROJECT_FILES):
+        return None
+    digest = hashlib.sha256()
+    for path in sorted(src.glob("*requirements*.txt")):
+        digest.update(path.name.encode() + b"\0" + path.read_bytes() + b"\0")
+    digest.update("\0".join(pins).encode())
+    return digest.hexdigest()[:16]
+
+
 @dataclass
 class SandboxRun:
     """One repo at one base commit: `base` is built and checked once (spec 06)."""
@@ -212,24 +246,27 @@ class SandboxRun:
     repo: Path
     base_pins: Sequence[str] = ()
     key: str = field(default_factory=lambda: uuid.uuid4().hex[:10])
-    base_install: dict[str, Any] | None = None
+    _base_env: tuple[str, dict[str, Any]] | None = None
     _volumes: list[str] = field(default_factory=list)
     _base_checks: dict[tuple[str, ...], Checked | dict[str, Any]] = field(default_factory=dict)
 
-    @property
-    def base_volume(self) -> str:
-        return f"gsbx-{self.key}-base"
+    def _environment(self, src: Path, pins: Sequence[str]) -> tuple[str, dict[str, Any]]:
+        cache_key = environment_key(src, pins)
+        if cache_key is not None:
+            return self.sandbox.shared_environment(src, pins, cache_key)
+        volume = f"gsbx-{self.key}-{uuid.uuid4().hex[:6]}"
+        self._volumes.append(volume)
+        return volume, self.sandbox.install(src, volume, pins)
 
-    def _base(self) -> dict[str, Any]:
-        if self.base_install is None:
-            self._volumes.append(self.base_volume)
-            self.base_install = self.sandbox.install(self.repo, self.base_volume, self.base_pins)
-        return self.base_install
+    def _base(self) -> tuple[str, dict[str, Any]]:
+        if self._base_env is None:
+            self._base_env = self._environment(self.repo, self.base_pins)
+        return self._base_env
 
-    def _base_check(self, files: Sequence[str]) -> Checked | dict[str, Any]:
+    def _base_check(self, volume: str, files: Sequence[str]) -> Checked | dict[str, Any]:
         key = tuple(sorted(files))
         if key not in self._base_checks:
-            self._base_checks[key] = self.sandbox.check(self.repo, self.base_volume, key)
+            self._base_checks[key] = self.sandbox.check(self.repo, volume, key)
         return self._base_checks[key]
 
     def verify(
@@ -241,24 +278,21 @@ class SandboxRun:
     ) -> Verification:
         """Verify a patch (`path -> (before, after)`) to L0-L3 against `base`."""
         result = Verification(level=L0, notes=[], method="Docker sandbox")
-        base_install = self._base()
+        base_volume, base_install = self._base()
         if not base_install.get("ok"):
             result.notes.append("could-not-install: base " + str(base_install.get("step", "")))
             result.install_log = str(base_install.get("log") or base_install.get("error", ""))
             return result
         python = sorted(p for p in changed if p.endswith(".py"))
-        attempt = uuid.uuid4().hex[:6]
         fixed_dir = _tree(
-            self.sandbox.work_dir / f"{self.key}-{attempt}",
+            self.sandbox.work_dir / f"{self.key}-{uuid.uuid4().hex[:6]}",
             self.repo,
             {path: texts[1] for path, texts in changed.items()},
         )
         try:
-            volume = self.base_volume
+            volume = base_volume
             if fixed_pins or _changes_dependencies(list(changed)):
-                volume = f"gsbx-{self.key}-{attempt}"
-                self._volumes.append(volume)
-                installed = self.sandbox.install(fixed_dir, volume, fixed_pins)
+                volume, installed = self._environment(fixed_dir, fixed_pins)
                 if not installed.get("ok"):
                     result.notes.append(
                         "could-not-install: fixed " + str(installed.get("step", ""))
@@ -267,13 +301,10 @@ class SandboxRun:
                     return result
             else:
                 result.notes.append("base and fixed share one environment (no bump)")
-            base = self._base_check(python)
+            base = self._base_check(base_volume, python)
             fixed = self.sandbox.check(fixed_dir, volume, python)
         finally:
             shutil.rmtree(fixed_dir, ignore_errors=True)
-            if volume != self.base_volume:
-                self.sandbox.remove_volume(volume)
-                self._volumes.remove(volume)
         if not isinstance(base, Checked) or not isinstance(fixed, Checked):
             bad = base if not isinstance(base, Checked) else fixed
             result.notes.append(f"sandbox check did not finish: {json.dumps(bad)[:300]}")
@@ -281,6 +312,7 @@ class SandboxRun:
         return _compare(result, base, fixed, changed, report_only_lines or {})
 
     def close(self) -> None:
+        """Remove this run's own volumes; shared environments stay with the sandbox."""
         for volume in self._volumes:
             self.sandbox.remove_volume(volume)
         self._volumes.clear()

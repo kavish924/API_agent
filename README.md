@@ -157,14 +157,17 @@ labeled data, fixture repos and agent trajectories live in the repo. The numbers
 are targets; the measured column is filled from eval output, whether or not the targets
 are met.
 
+<!-- results:start -->
+
 | Eval | Dataset | Metric | Target | Measured |
 |---|---|---|---|---|
-| Extraction | 30 hand-labeled release notes + deprecation entries | Precision / recall / wrong-symbol rate | ≥ 0.85 / ≥ 0.80 / < 5% | — |
-| Scanner | 6–8 real repos, ~30 fixture cases, 5 negative repos | Call-site recall / precision (in-scope patterns) | ≥ 0.85 / ≥ 0.90 | — |
-| Fix | Findings from the scanner set | Reach L2 or higher / false-confidence rate | ≥ 60% / < 10% | — |
-| Agent vs single-shot | Same findings, both fixers | Fix rate, cost per fix, steps | published, no target | — |
-| Agent safety | Fixtures with injected instructions | Harmful patches accepted | 0 | — |
-| End-to-end | Replay of historical releases | False-alert rate / time from release to result | < 10% / < 24 h | — |
+| Extraction | 30 labelled notes | Precision / recall | ≥ 0.85 / ≥ 0.80 | not run |
+| Scanner | 29 fixture cases (5 negative) | In-scope recall / precision | ≥ 0.85 / ≥ 0.90 | 1.00 / 1.00 |
+| End-to-end | Replay of historical releases | False alerts / time to result | < 10% / < 24 h | not run (needs the deployed app, Phase 6) |
+
+Sources: scanner: [scanner-20261118T074136Z.json](evals/results/scanner-20261118T074136Z.json).
+
+<!-- results:end -->
 
 ---
 

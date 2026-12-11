@@ -37,7 +37,11 @@ class Settings(BaseSettings):
 
     llm_provider: str = "none"
     llm_model: str = ""
-    gemini_api_key: SecretStr | None = None
+    # Google's own variable name is accepted too.
+    gemini_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("GUARDIAN_GEMINI_API_KEY", "GEMINI_API_KEY"),
+    )
     # USD per million tokens for `llm_model`; defaults are Gemini 3.8 Flash's
     # introductory prices (to 2026-12-31). Thinking tokens count as output.
     llm_price_in_per_mtok: float = 0.75
