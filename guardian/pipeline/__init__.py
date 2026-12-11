@@ -424,7 +424,11 @@ def _verify(
     patch: PatchSet,
     checker: StaticTypeChecker,
 ) -> Verification | None:
-    """Interim static L1/L2 on the patch (decision 2026-11-25), recorded on the result."""
+    """Verify the patch and record the level on the result.
+
+    `verify_mode=docker` runs the two-phase sandbox (spec 06, L1-L3); otherwise the
+    interim static L1/L2 check runs (decision 2026-11-25).
+    """
     if not patch.count(FIXED):
         result.reason = "nothing was fixed: the findings go to an issue (spec 07)"
         return None
@@ -443,7 +447,7 @@ def _verify(
         "notes": verification.notes,
     }
     result.reason = (
-        f"patch built and verified to {verification.level} (static; tests not run)"
+        f"patch built and verified to {verification.level} ({verification.method})"
         if verification.verified
         else "the patch could not be verified: it goes to an issue (spec 07)"
     )

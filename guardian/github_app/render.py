@@ -138,16 +138,18 @@ def _verification(report: Report) -> list[str]:
     v = report.verification
     if v is None:
         return ["**Verification:** not run (nothing was fixed)."]
-    lines = [
-        f"**Verification: {v.level}** (static; L1 = compiles and lints, L2 = type-checks "
-        "against the new version)."
-    ]
+    scale = "L1 = compiles and lints, L2 = type-checks against the new version"
+    if v.method != "static; tests not run":
+        scale += ", L3 = the tests that passed before still pass"
+    lines = [f"**Verification: {v.level}** ({_cell(v.method, 40)}; {scale})."]
     for note in v.notes:
-        lines.append(f"- {note}")
+        lines.append(f"- {_cell(note, 200)}")
     for title, errors in (
         ("Compile errors", v.compile_errors),
         ("Lint errors", v.lint_errors),
         ("New type errors", v.type_errors),
+        ("Tests that passed before and fail now", v.failed_tests),
+        ("Tests that could not run (they fail without the patch too)", v.could_not_run),
     ):
         if errors:
             lines.append(f"- {title}:")

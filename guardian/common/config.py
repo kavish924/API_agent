@@ -37,11 +37,20 @@ class Settings(BaseSettings):
 
     llm_provider: str = "none"
     llm_model: str = ""
+    gemini_api_key: SecretStr | None = None
+    # USD per million tokens for `llm_model`; defaults are Gemini 3.8 Flash's
+    # introductory prices (to 2026-12-31). Thinking tokens count as output.
+    llm_price_in_per_mtok: float = 0.75
+    llm_price_out_per_mtok: float = 3.75
 
     # Tier 2 fixer (spec 05 F5.5): `agent` (spec 11) or `single-shot`.
     fix_mode: Literal["agent", "single-shot"] = "agent"
     # Changed lines allowed per finding in a model-written diff (F5.9).
     fix_line_cap: int = 40
+
+    # Verification: "static" (interim L1/L2, no repo code runs) or "docker" (spec 06
+    # two-phase sandbox on the local Docker engine, L1-L3).
+    verify_mode: Literal["static", "docker"] = "static"
 
     # Agent fixer budgets (spec 11 F11.15, F11.16).
     agent_max_steps: int = 12

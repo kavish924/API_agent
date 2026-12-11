@@ -66,7 +66,7 @@ def test_context_refuses_an_unknown_llm_provider(migrated_url: str) -> None:
         llm_provider="vertex",
         _env_file=None,
     )
-    with pytest.raises(NotImplementedError, match="Phase 1"):
+    with pytest.raises(NotImplementedError, match="not implemented"):
         build_context(settings)
 
 

@@ -31,6 +31,7 @@ from guardian.agent.typecheck import TypeChecker, TypecheckUnavailable, TypeIssu
 L0 = "L0"  # nothing verified: the patch does not even compile, or could not be checked
 L1 = "L1"
 L2 = "L2"
+L3 = "L3"  # only the Docker sandbox reaches it (guardian.sandbox)
 
 UNVERIFIED = "unverified"
 TESTS_NOT_RUN = "tests were not run: interim static verification (spec 06 sandbox not built)"
@@ -53,6 +54,14 @@ class Verification:
     type_errors: list[str] = field(default_factory=list)  # new compared with base
     remaining: list[str] = field(default_factory=list)  # at report-only call sites (F6.16)
     notes: list[str] = field(default_factory=lambda: [TESTS_NOT_RUN])
+    # Sandbox only (spec 06): tests that failed in base, and base-passing tests that
+    # fail after the patch.
+    could_not_run: list[str] = field(default_factory=list)
+    failed_tests: list[str] = field(default_factory=list)
+    test_log: str = ""
+    install_log: str = ""
+    # "static; tests not run" or "Docker sandbox" (spec 06).
+    method: str = "static; tests not run"
 
     @property
     def verified(self) -> bool:
