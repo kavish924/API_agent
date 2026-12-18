@@ -16,8 +16,9 @@ from sqlalchemy import Engine
 from guardian.common.blobstore import BlobStore, LocalBlobStore
 from guardian.common.config import Settings, get_settings
 from guardian.common.db import SessionFactory, make_engine, make_session_factory
+from guardian.common.gemini import GeminiProvider
 from guardian.common.jobs import InProcessQueue, JobQueue
-from guardian.common.llm import LLMClient, LLMProvider, UnconfiguredProvider
+from guardian.common.llm import LLMClient, LLMProvider, Pricing, UnconfiguredProvider
 from guardian.github_app.client import AppCredentials, GitHubApp
 
 
@@ -38,13 +39,19 @@ class AppContext:
     github: GitHubApp | None = None
 
 
-def _provider_from_settings(settings: Settings) -> LLMProvider:
+DEFAULT_MODELS = {"gemini": "gemini-3.8-flash"}
+
+
+def _provider_from_settings(settings: Settings, http: httpx.Client) -> LLMProvider:
     if settings.llm_provider in ("", "none"):
         return UnconfiguredProvider()
-    raise NotImplementedError(
-        f"LLM provider {settings.llm_provider!r} is not implemented yet. "
-        "The real provider is added in Phase 1, once the model is chosen (spec 02)."
-    )
+    if settings.llm_provider == "gemini":
+        if settings.gemini_api_key is None:
+            raise ValueError(
+                "GUARDIAN_LLM_PROVIDER=gemini needs GUARDIAN_GEMINI_API_KEY (or GEMINI_API_KEY)."
+            )
+        return GeminiProvider(settings.gemini_api_key.get_secret_value(), http)
+    raise NotImplementedError(f"LLM provider {settings.llm_provider!r} is not implemented.")
 
 
 def build_context(
@@ -66,6 +73,8 @@ def build_context(
         github = GitHubApp(client, credentials, sleep=sleep)
     engine = make_engine(settings.database_url)
     sessions = make_session_factory(engine)
+    model = settings.llm_model or DEFAULT_MODELS.get(settings.llm_provider, "unset")
+    pricing = {model: Pricing(settings.llm_price_in_per_mtok, settings.llm_price_out_per_mtok)}
     return AppContext(
         settings=settings,
         engine=engine,
@@ -73,9 +82,10 @@ def build_context(
         blobs=blobs or LocalBlobStore(settings.blob_dir),
         queue=queue or InProcessQueue(),
         llm=LLMClient(
-            provider=provider or _provider_from_settings(settings),
+            provider=provider or _provider_from_settings(settings, client),
             sessions=sessions,
-            default_model=settings.llm_model or "unset",
+            default_model=model,
+            pricing=pricing,
         ),
         http=client,
         is_paused=lambda: settings.paused,

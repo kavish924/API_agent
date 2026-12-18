@@ -37,6 +37,9 @@ class ToolCall:
     id: str
     name: str
     arguments: dict[str, Any]
+    # Opaque provider data that must be echoed back with the call (Gemini's thought
+    # signature). Never shown to the model as text.
+    signature: str | None = None
 
 
 @dataclass(frozen=True)
@@ -212,7 +215,10 @@ class LLMClient:
             output={
                 "text": response.text,
                 "data": response.data,
-                "tool_calls": [asdict(call) for call in response.tool_calls],
+                "tool_calls": [
+                    {"id": call.id, "name": call.name, "arguments": call.arguments}
+                    for call in response.tool_calls
+                ],
                 "stop_reason": response.stop_reason,
             },
             tokens_in=response.tokens_in,

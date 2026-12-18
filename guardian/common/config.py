@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import AliasChoices, Field, SecretStr
+from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -18,6 +18,9 @@ class Settings(BaseSettings):
         env_prefix="GUARDIAN_",
         env_file=".env",
         env_file_encoding="utf-8",
+        # `.env.example` ships empty values; an empty one must not shadow a real
+        # value under another alias (GEMINI_API_KEY) or count as set.
+        env_ignore_empty=True,
         extra="ignore",
     )
 
@@ -37,11 +40,30 @@ class Settings(BaseSettings):
 
     llm_provider: str = "none"
     llm_model: str = ""
+    # Google's own variable name is accepted too.
+    gemini_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("GUARDIAN_GEMINI_API_KEY", "GEMINI_API_KEY"),
+    )
+
+    @field_validator("gemini_api_key", mode="after")
+    @classmethod
+    def _blank_key_is_missing(cls, value: SecretStr | None) -> SecretStr | None:
+        return value if value is not None and value.get_secret_value().strip() else None
+
+    # USD per million tokens for `llm_model`; defaults are Gemini 3.8 Flash's
+    # introductory prices (to 2026-12-31). Thinking tokens count as output.
+    llm_price_in_per_mtok: float = 0.75
+    llm_price_out_per_mtok: float = 3.75
 
     # Tier 2 fixer (spec 05 F5.5): `agent` (spec 11) or `single-shot`.
     fix_mode: Literal["agent", "single-shot"] = "agent"
     # Changed lines allowed per finding in a model-written diff (F5.9).
     fix_line_cap: int = 40
+
+    # Verification: "static" (interim L1/L2, no repo code runs) or "docker" (spec 06
+    # two-phase sandbox on the local Docker engine, L1-L3).
+    verify_mode: Literal["static", "docker"] = "static"
 
     # Agent fixer budgets (spec 11 F11.15, F11.16).
     agent_max_steps: int = 12
