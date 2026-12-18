@@ -62,6 +62,7 @@ from guardian.pipeline.types import (
     RunRequest,
     RunResult,
 )
+from guardian.sandbox.docker import DockerSandbox, SandboxError, SandboxRun
 from guardian.scan.analyzer import Finding
 from guardian.scan.scanner import scan_repo
 from guardian.scan.store import (
@@ -71,7 +72,7 @@ from guardian.scan.store import (
     record_fixes,
     record_scan,
 )
-from guardian.verify.static import Verification, verify_static
+from guardian.verify.static import L0, Verification, verify_static
 from guardian.watch.depfiles import NOT_USED, LocalRepoFiles, find_pin
 from guardian.watch.documents import StoredDocument
 from guardian.watch.github import SourceError
@@ -378,7 +379,16 @@ def _run_sdk(request: RunRequest, ctx: AppContext, remote: RemoteRepo | None) ->
         lambda: _wheel(ctx, source.package, version_range.new or ""),
         base_sdk_dir=lambda: _wheel(ctx, source.package, version_range.old or ""),
     )
-    verification = _verify(result, scan.findings, patch, checker)
+    verification = _verify(
+        ctx,
+        checkout,
+        result,
+        scan.findings,
+        patch,
+        checker,
+        base_pins=(f"{source.package}=={version_range.old}",),
+        fixed_pins=(f"{source.package}=={version_range.new}",),
+    )
     if remote is not None:
         report = sdk_report(
             source,
@@ -419,10 +429,15 @@ def _wheel(ctx: AppContext, package: str, version: str) -> Path:
 
 
 def _verify(
+    ctx: AppContext,
+    checkout: Path,
     result: RunResult,
     findings: Sequence[Finding],
     patch: PatchSet,
     checker: StaticTypeChecker,
+    *,
+    base_pins: Sequence[str] = (),
+    fixed_pins: Sequence[str] = (),
 ) -> Verification | None:
     """Verify the patch and record the level on the result.
 
@@ -437,13 +452,29 @@ def _verify(
         if fix.status != FIXED:
             finding = findings[fix.index]
             left.setdefault(finding.file, []).append(finding.line)
-    verification = verify_static(patch.files, checker, report_only_lines=left)
+    if ctx.settings.verify_mode == "docker":
+        sandbox = DockerSandbox((ctx.settings.work_dir / "sandbox").resolve())
+        run = SandboxRun(sandbox, checkout, base_pins)
+        try:
+            sandbox.ensure_ready()
+            verification = run.verify(patch.files, fixed_pins=fixed_pins, report_only_lines=left)
+        except SandboxError as exc:
+            verification = Verification(
+                level=L0, notes=[f"sandbox failed: {exc}"], method="Docker sandbox"
+            )
+        finally:
+            run.close()
+            sandbox.close()
+    else:
+        verification = verify_static(patch.files, checker, report_only_lines=left)
     result.verification_level = verification.level
     result.verification = {
         "compile_errors": verification.compile_errors,
         "lint_errors": verification.lint_errors,
         "type_errors": verification.type_errors,
         "remaining": verification.remaining,
+        "failed_tests": verification.failed_tests,
+        "could_not_run": verification.could_not_run,
         "notes": verification.notes,
     }
     result.reason = (
@@ -526,7 +557,15 @@ def _run_api(
         result.patch_ref = ctx.blobs.put(key, patch.diff().encode("utf-8"))
     # One environment: no bump, so base and fixed share the SDK (F10.11).
     checker = StaticTypeChecker(checkout, lambda: _wheel(ctx, sdk.package, version))
-    verification = _verify(result, outcome.findings, patch, checker)
+    verification = _verify(
+        ctx,
+        checkout,
+        result,
+        outcome.findings,
+        patch,
+        checker,
+        base_pins=(f"{sdk.package}=={version}",),
+    )
     if remote is not None:
         _publish(ctx, remote, api_report(api, outcome, patch, verification), result)
     return result

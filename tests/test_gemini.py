@@ -99,3 +99,47 @@ def test_retries_then_raises_on_errors() -> None:
     with pytest.raises(LLMError, match="400"):
         provider.complete(request)
     assert seen == ["k", "k", "k"]
+
+
+def _provider(handler: Any) -> GeminiProvider:
+    return GeminiProvider(
+        "k", httpx.Client(transport=httpx.MockTransport(handler)), sleep=lambda _: None
+    )
+
+
+HI = LLMRequest(model="m", system="", messages=(Message("user", "hi"),))
+
+
+def test_transport_errors_are_retried_then_become_llm_errors() -> None:
+    calls: list[int] = []
+
+    def flaky(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        if len(calls) == 1:
+            raise httpx.ReadTimeout("slow", request=request)
+        body = {"candidates": [{"content": {"parts": [{"text": "ok"}]}}]}
+        return httpx.Response(200, content=json.dumps(body))
+
+    assert _provider(flaky).complete(HI).text == "ok"
+
+    def down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    with pytest.raises(LLMError, match="ConnectError"):
+        _provider(down).complete(HI)
+
+
+def test_a_body_that_is_not_json_is_an_llm_error() -> None:
+    provider = _provider(lambda request: httpx.Response(200, text="<html>"))
+    with pytest.raises(LLMError, match="not JSON"):
+        provider.complete(HI)
+
+
+def test_an_empty_model_turn_is_not_sent_as_an_empty_text_part() -> None:
+    request = LLMRequest(
+        model="m",
+        system="",
+        messages=(Message("user", "fix"), Message("assistant", ""), Message("user", "use a tool")),
+    )
+    parts = build_body(request)["contents"][1]["parts"]
+    assert parts and all(part.get("text") for part in parts)

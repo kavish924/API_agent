@@ -175,11 +175,20 @@ class DockerSandbox:
     def shared_environment(
         self, src: Path, pins: Sequence[str], cache_key: str
     ) -> tuple[str, dict[str, Any]]:
-        """A venv built once per `cache_key` and reused (see `environment_key`)."""
-        if cache_key not in self._envs:
-            volume = f"gsbx-env-{cache_key}"
-            self._envs[cache_key] = (volume, self.install(src, volume, pins))
-        return self._envs[cache_key]
+        """A venv built once per `cache_key` and reused (see `environment_key`).
+
+        Only a successful install is kept: a failed or timed-out one (often a transient
+        PyPI or proxy error) is removed, so the next caller tries again.
+        """
+        if cache_key in self._envs:
+            return self._envs[cache_key]
+        volume = f"gsbx-env-{cache_key}"
+        installed = self.install(src, volume, pins)
+        if installed.get("ok"):
+            self._envs[cache_key] = (volume, installed)
+        else:
+            self.remove_volume(volume)
+        return volume, installed
 
     def close(self) -> None:
         for volume, _ in self._envs.values():
@@ -248,7 +257,7 @@ class SandboxRun:
     key: str = field(default_factory=lambda: uuid.uuid4().hex[:10])
     _base_env: tuple[str, dict[str, Any]] | None = None
     _volumes: list[str] = field(default_factory=list)
-    _base_checks: dict[tuple[str, ...], Checked | dict[str, Any]] = field(default_factory=dict)
+    _base_checks: dict[tuple[str, ...], Checked] = field(default_factory=dict)
 
     def _environment(self, src: Path, pins: Sequence[str]) -> tuple[str, dict[str, Any]]:
         cache_key = environment_key(src, pins)
@@ -259,15 +268,21 @@ class SandboxRun:
         return volume, self.sandbox.install(src, volume, pins)
 
     def _base(self) -> tuple[str, dict[str, Any]]:
-        if self._base_env is None:
-            self._base_env = self._environment(self.repo, self.base_pins)
-        return self._base_env
+        if self._base_env is not None:
+            return self._base_env
+        env = self._environment(self.repo, self.base_pins)
+        if env[1].get("ok"):  # a failure is retried by the next verify
+            self._base_env = env
+        return env
 
     def _base_check(self, volume: str, files: Sequence[str]) -> Checked | dict[str, Any]:
         key = tuple(sorted(files))
-        if key not in self._base_checks:
-            self._base_checks[key] = self.sandbox.check(self.repo, volume, key)
-        return self._base_checks[key]
+        if key in self._base_checks:
+            return self._base_checks[key]
+        checked = self.sandbox.check(self.repo, volume, key)
+        if isinstance(checked, Checked):  # a check that did not finish is retried
+            self._base_checks[key] = checked
+        return checked
 
     def verify(
         self,

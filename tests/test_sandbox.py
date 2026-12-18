@@ -5,8 +5,9 @@ Docker at the bottom."""
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -176,3 +177,24 @@ def test_no_tests_gives_l2_and_says_so() -> None:
     tests = {"status": "none", "passed": [], "failed": []}
     result = compare(checked(tests=tests), checked(tests=tests))
     assert result.level == L2 and "tests: none" in result.notes
+
+
+class _FlakyInstall(DockerSandbox):
+    def __init__(self, tmp: Path) -> None:
+        super().__init__(tmp)
+        self.results: list[dict[str, Any]] = [{"timeout": True}, {"ok": True}]
+        self.removed: list[str] = []
+
+    def install(self, src: Path, volume: str, pins: Sequence[str] = ()) -> dict[str, Any]:
+        return self.results.pop(0)
+
+    def remove_volume(self, volume: str) -> None:
+        self.removed.append(volume)
+
+
+def test_a_failed_shared_install_is_not_cached(tmp_path: Path) -> None:
+    sandbox = _FlakyInstall(tmp_path)
+    volume, first = sandbox.shared_environment(tmp_path, (), "k")
+    assert first == {"timeout": True} and sandbox.removed == [volume]
+    assert sandbox.shared_environment(tmp_path, (), "k")[1] == {"ok": True}
+    assert sandbox.shared_environment(tmp_path, (), "k")[1] == {"ok": True}  # now cached

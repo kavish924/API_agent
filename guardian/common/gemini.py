@@ -19,6 +19,7 @@ from guardian.common.llm import LLMError, LLMRequest, LLMResponse, Message, Tool
 
 ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 RETRY_STATUS = {429, 500, 502, 503, 504}
+EMPTY_TURN = "(no response)"
 
 
 class GeminiProvider:
@@ -43,15 +44,28 @@ class GeminiProvider:
         body = build_body(request)
         url = ENDPOINT.format(model=request.model)
         for attempt in range(self._attempts):
-            response = self._http.post(
-                url, json=body, headers={"x-goog-api-key": self._key}, timeout=self._timeout
-            )
-            if response.status_code in RETRY_STATUS and attempt + 1 < self._attempts:
+            last = attempt + 1 == self._attempts
+            try:
+                response = self._http.post(
+                    url, json=body, headers={"x-goog-api-key": self._key}, timeout=self._timeout
+                )
+            except httpx.TransportError as exc:  # timeouts, resets, protocol errors
+                if last:
+                    raise LLMError(f"Gemini request failed: {type(exc).__name__}: {exc}") from exc
+                self._sleep(2.0 * 2**attempt)
+                continue
+            if response.status_code in RETRY_STATUS and not last:
                 self._sleep(2.0 * 2**attempt)
                 continue
             if response.status_code != 200:
                 raise LLMError(f"Gemini returned {response.status_code}: {response.text[:500]}")
-            return parse_response(response.json(), structured=request.schema is not None)
+            try:
+                payload = response.json()
+            except ValueError as exc:
+                raise LLMError(f"Gemini returned a body that is not JSON: {exc}") from exc
+            if not isinstance(payload, dict):
+                raise LLMError("Gemini returned a JSON body that is not an object")
+            return parse_response(payload, structured=request.schema is not None)
         raise LLMError("Gemini: retries exhausted")  # pragma: no cover
 
 
@@ -107,7 +121,9 @@ def _contents(messages: tuple[Message, ...]) -> list[dict[str, Any]]:
                 item["thoughtSignature"] = call.signature
             parts.append(item)
         role = "model" if message.role == "assistant" else "user"
-        contents.append({"role": role, "parts": parts or [{"text": ""}]})
+        # Gemini rejects an empty text part (400); a turn with no text and no call
+        # (MALFORMED_FUNCTION_CALL, MAX_TOKENS, SAFETY) is replayed with a placeholder.
+        contents.append({"role": role, "parts": parts or [{"text": EMPTY_TURN}]})
     for content in contents:
         content.pop("_tools", None)
     return contents

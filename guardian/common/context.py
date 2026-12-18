@@ -47,7 +47,9 @@ def _provider_from_settings(settings: Settings, http: httpx.Client) -> LLMProvid
         return UnconfiguredProvider()
     if settings.llm_provider == "gemini":
         if settings.gemini_api_key is None:
-            raise ValueError("GUARDIAN_LLM_PROVIDER=gemini needs GUARDIAN_GEMINI_API_KEY.")
+            raise ValueError(
+                "GUARDIAN_LLM_PROVIDER=gemini needs GUARDIAN_GEMINI_API_KEY (or GEMINI_API_KEY)."
+            )
         return GeminiProvider(settings.gemini_api_key.get_secret_value(), http)
     raise NotImplementedError(f"LLM provider {settings.llm_provider!r} is not implemented.")
 
