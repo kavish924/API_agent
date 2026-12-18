@@ -14,6 +14,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tomllib
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -61,9 +62,11 @@ def install(pins: list[str]) -> dict[str, object]:
     for name in REQUIREMENT_FILES:
         if (WORK / name).is_file():
             steps.append([*pip, "-r", str(WORK / name)])
-    if (WORK / "pyproject.toml").is_file() or (WORK / "setup.py").is_file():
+    if _installable():
+        # Editable, so the check phase (which recreates /w/repo from the tree under
+        # test) imports the patched sources, not a copy of base built into the venv.
         # Extras that do not exist only warn; a project that does not build fails.
-        steps.append([*pip, f"{WORK}[test,tests,dev]"])
+        steps.append([*pip, "-e", f"{WORK}[test,tests,dev]"])
     if pins:
         steps.append([*pip, *pins])
     for step in steps:
@@ -73,6 +76,24 @@ def install(pins: list[str]) -> dict[str, object]:
             return {"ok": False, "step": " ".join(step[3:]), "log": "\n".join(log)[-4000:]}
     code, freeze = _run([str(VENV / "bin/python"), "-m", "pip", "freeze"])
     return {"ok": True, "freeze": freeze.splitlines(), "log": "\n".join(log)[-2000:]}
+
+
+def _installable() -> bool:
+    """A project pip can build: setup.py, or a pyproject.toml that declares one.
+
+    A pyproject.toml holding only `[tool.*]` config (common in application repos)
+    is not a package, and installing it fails setuptools' layout discovery.
+    """
+    if (WORK / "setup.py").is_file():
+        return True
+    pyproject = WORK / "pyproject.toml"
+    if not pyproject.is_file():
+        return False
+    try:
+        data = tomllib.loads(pyproject.read_text("utf-8", "replace"))
+    except tomllib.TOMLDecodeError:
+        return True  # let pip report the broken file
+    return "project" in data or "build-system" in data
 
 
 def _ruff_configured() -> bool:
@@ -94,7 +115,7 @@ def _compile(files: list[str]) -> list[str]:
     return errors
 
 
-def _lint(files: list[str]) -> list[list[str]]:
+def _lint(files: list[str]) -> tuple[list[list[str]], str | None]:
     cmd = [str(TOOLS / "ruff"), "check", "--no-cache", "--output-format", "json"]
     if not _ruff_configured():
         cmd += ["--isolated", "--select", RUFF_RULES]
@@ -106,14 +127,21 @@ def _lint(files: list[str]) -> list[list[str]]:
         check=False,
         timeout=120,
     )
+    # With --exit-zero any non-zero exit is ruff itself failing (bad config, crash).
+    if done.returncode:
+        return [], f"ruff exited {done.returncode}: {done.stderr.strip()[-500:]}"
+    try:
+        items = json.loads(done.stdout or "[]")
+    except json.JSONDecodeError:
+        return [], f"ruff printed no JSON: {done.stdout.strip()[-300:]}"
     out: list[list[str]] = []
-    for item in json.loads(done.stdout or "[]"):
+    for item in items:
         name = os.path.relpath(item["filename"], WORK).replace(os.sep, "/")
         out.append([name, str(item.get("code")), str(item.get("message"))])
-    return out
+    return out, None
 
 
-def _types(files: list[str]) -> list[list[object]]:
+def _types(files: list[str]) -> tuple[list[list[object]], str | None]:
     cmd = [
         str(TOOLS / "mypy"),
         "--python-executable",
@@ -127,6 +155,10 @@ def _types(files: list[str]) -> list[list[object]]:
         *files,
     ]
     done = subprocess.run(cmd, cwd=WORK, capture_output=True, text=True, check=False, timeout=240)
+    # 0 = clean, 1 = type errors; anything else (2: bad config, a plugin that cannot
+    # be imported, an internal error) means mypy did not check the files.
+    if done.returncode not in (0, 1):
+        return [], f"mypy exited {done.returncode}: {(done.stderr or done.stdout).strip()[-500:]}"
     out: list[list[object]] = []
     for line in done.stdout.splitlines():
         try:
@@ -142,7 +174,7 @@ def _types(files: list[str]) -> list[list[object]]:
                     item["message"],
                 ]
             )
-    return out
+    return out, None
 
 
 def _tests() -> dict[str, object]:
@@ -180,10 +212,14 @@ def _tests() -> dict[str, object]:
 def check(files: list[str]) -> dict[str, object]:
     _copy_src()
     present = [f for f in files if (WORK / f).is_file()]
+    lint, lint_error = _lint(present) if present else ([], None)
+    types, types_error = _types(present) if present else ([], None)
     return {
         "compile": _compile(present),
-        "lint": _lint(present) if present else [],
-        "types": _types(present) if present else [],
+        "lint": lint,
+        "lint_error": lint_error,
+        "types": types,
+        "types_error": types_error,
         "tests": _tests(),
     }
 

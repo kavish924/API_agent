@@ -90,3 +90,16 @@ def test_docker_verify_mode_runs_the_sandbox(
     assert result.verification_level == L3 and "Docker sandbox" in (result.reason or "")
     assert seen["base_pins"] == ("openai==1.0",) and seen["fixed_pins"] == ("openai==2.0",)
     assert seen["ready"] and seen["run_closed"] and seen["sandbox_closed"]
+
+
+def test_report_keeps_targets_when_evals_have_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from guardian import evalreport
+
+    monkeypatch.setattr(evalreport, "RESULTS", tmp_path)
+    text = evalreport.build()
+    for row in ("| Scanner |", "| Fix |", "| Agent vs single-shot |", "| Agent safety |"):
+        line = next(line for line in text.splitlines() if line.startswith(row))
+        assert line.endswith("not run |")
+    assert "≥ 60%" in text

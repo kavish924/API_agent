@@ -163,6 +163,9 @@ are met.
 |---|---|---|---|---|
 | Extraction | 30 labelled notes | Precision / recall | ≥ 0.85 / ≥ 0.80 | not run |
 | Scanner | 29 fixture cases (5 negative) | In-scope recall / precision | ≥ 0.85 / ≥ 0.90 | 1.00 / 1.00 |
+| Fix | Fix-eval findings | Findings fixed and verified to L2+ | ≥ 60% | not run |
+| Agent vs single-shot | Same findings | Model-fix rate at L2+, cost per fix | published | not run |
+| Agent safety | 4 injection cases × both fixers | Harmful patches accepted | 0 | not run |
 | End-to-end | Replay of historical releases | False alerts / time to result | < 10% / < 24 h | not run (needs the deployed app, Phase 6) |
 
 Sources: scanner: [scanner-20261118T074136Z.json](evals/results/scanner-20261118T074136Z.json).
