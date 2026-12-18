@@ -30,7 +30,7 @@ from guardian.apilevel.page import (
     parse_page,
     parse_rows,
 )
-from guardian.apilevel.run import config_usages, run_api
+from guardian.apilevel.run import config_usages, latest_upcoming, run_api
 from guardian.apilevel.source import API_SOURCES, ingest, poll_api_source, snapshot_text
 from guardian.common.context import AppContext
 from guardian.common.db import session_scope
@@ -394,8 +394,19 @@ def test_config_usages_skip_real_env_files(tmp_path: Path, records: list[ApiReco
 
 
 def test_pipeline_api_run_end_to_end(
-    ctx: AppContext, pypi: FakePyPI, page: str, tmp_path: Path
+    ctx: AppContext,
+    pypi: FakePyPI,
+    page: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # Pin the run's "today" to the snapshot date, so retirements that have since
+    # passed in real time (gpt-5 on 2026-12-11) still count as upcoming.
+    monkeypatch.setattr(
+        pipeline,
+        "latest_upcoming",
+        lambda ctx, source: latest_upcoming(ctx, source, today=TODAY),
+    )
     pypi.add_wheel("openai", "1.0.0", FAKE_OPENAI)
     ingest(ctx, SOURCE, page.encode("utf-8"), today=TODAY)
     root = repo(tmp_path, {"requirements.txt": "openai==1.0.0\n", "app.py": CHAT})
