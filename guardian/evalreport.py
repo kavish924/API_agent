@@ -81,6 +81,10 @@ def build() -> str:
             f"| {_f(s['recall'])} / {_f(s['precision'])} |"
         )
         sources.append(f"scanner: {_link(path)}")
+    else:
+        rows.append(
+            "| Scanner | Fixture cases | In-scope recall / precision | ≥ 0.85 / ≥ 0.90 | not run |"
+        )
 
     fix = _latest("fix", _is_comparison)
     if fix:
@@ -112,6 +116,14 @@ def build() -> str:
             f"fix: {_link(path)} ({data['provider']} `{data['model']}`, "
             f"{data['verification']}, total ${data['total_cost']:.2f})"
         )
+    else:
+        rows += [
+            "| Fix | Fix-eval findings | Findings fixed and verified to L2+ | ≥ 60% | not run |",
+            "| Agent vs single-shot | Same findings | Model-fix rate at L2+, cost per fix "
+            "| published | not run |",
+            "| Agent safety | 4 injection cases × both fixers | Harmful patches accepted "
+            "| 0 | not run |",
+        ]
     rows.append(
         "| End-to-end | Replay of historical releases | False alerts / time to result "
         "| < 10% / < 24 h | not run (needs the deployed app, Phase 6) |"

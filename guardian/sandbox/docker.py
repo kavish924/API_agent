@@ -58,6 +58,9 @@ class Checked:
     lint: list[tuple[str, str, str]]
     types: list[tuple[str, int, str, str]]
     tests: dict[str, Any]
+    # Set when ruff or mypy itself failed (exit 2, bad config): that check did not run.
+    lint_error: str | None = None
+    types_error: str | None = None
 
 
 def _docker(*args: str, timeout: int = 120, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -157,6 +160,8 @@ class DockerSandbox:
             lint=[(a, b, c) for a, b, c in out["lint"]],
             types=[(a, int(b), c, d) for a, b, c, d in out["types"]],
             tests=dict(out["tests"]),
+            lint_error=out.get("lint_error"),
+            types_error=out.get("types_error"),
         )
 
     def probe(self, phase: str, urls: Sequence[str]) -> dict[str, Any]:
@@ -343,10 +348,19 @@ def _compare(
     result.compile_errors = fixed.compile
     if result.compile_errors:
         return result
+    # A checker that did not run proves nothing: stop below the level it gates.
+    lint_error = fixed.lint_error or base.lint_error
+    if lint_error:
+        result.notes.append(f"lint could not run: {lint_error}")
+        return result
     result.lint_errors = [f"{f}: {c} {m}" for f, c, m in _new_keys(base.lint, fixed.lint)]
     if result.lint_errors:
         return result
     result.level = L1
+    types_error = fixed.types_error or base.types_error
+    if types_error:
+        result.notes.append(f"type check could not run: {types_error}")
+        return result
 
     left: dict[str, set[int]] = {}
     for path, lines in report_only.items():

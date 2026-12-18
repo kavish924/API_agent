@@ -198,3 +198,34 @@ def test_a_failed_shared_install_is_not_cached(tmp_path: Path) -> None:
     assert first == {"timeout": True} and sandbox.removed == [volume]
     assert sandbox.shared_environment(tmp_path, (), "k")[1] == {"ok": True}
     assert sandbox.shared_environment(tmp_path, (), "k")[1] == {"ok": True}  # now cached
+
+
+def test_a_lint_crash_is_not_a_pass() -> None:
+    result = compare(checked(), checked(lint_error="ruff exited 2: bad config"))
+    assert result.level == L0 and "lint could not run" in result.notes[0]
+
+
+def test_a_type_check_crash_stops_at_l1() -> None:
+    result = compare(checked(types_error="mypy exited 2: plugin"), checked())
+    assert result.level == L1 and "type check could not run" in result.notes[0]
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        ({"pyproject.toml": "[tool.ruff]\nline-length = 100\n"}, False),
+        ({"pyproject.toml": "[project]\nname = 'x'\n"}, True),
+        ({"pyproject.toml": "[build-system]\nrequires = []\n"}, True),
+        ({"setup.py": "", "pyproject.toml": "[tool.mypy]\n"}, True),
+        ({"requirements.txt": "six\n"}, False),
+    ],
+)
+def test_only_real_projects_are_installed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str], expected: bool
+) -> None:
+    from guardian.sandbox import runner
+
+    for name, text in files.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    monkeypatch.setattr(runner, "WORK", tmp_path)
+    assert runner._installable() is expected
