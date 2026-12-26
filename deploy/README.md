@@ -1,3 +1,4 @@
 # Deploy
 
-GCP deploy and teardown scripts live here (spec 09). Empty until Phase 6.
+- `cloudflare/` — the hosted system (spec 09). Start with its [README](cloudflare/README.md).
+- `github-app-manifest.json` — the GitHub App's permissions and events (spec 07).

@@ -1,5 +1,5 @@
 # Spec 08 — Evaluation harness and published results
-Status: Draft · Phase: 1–7 · PRD v3 ref: §9, §11 · Depends on: 02-extraction (extraction eval), 04-repo-scanning (scanner eval), 06-verification and 11-agent-fixer (fix eval), 09-gcp-deployment (replay eval)
+Status: Draft · Phase: 1–7 · PRD v3 ref: §9, §11 · Depends on: 02-extraction (extraction eval), 04-repo-scanning (scanner eval), 06-verification and 11-agent-fixer (fix eval), 09-cloudflare-deployment (replay eval)
 
 ## Goal
 Measure every pipeline stage separately with published, reproducible numbers, so that

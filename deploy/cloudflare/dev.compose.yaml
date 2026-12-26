@@ -1,0 +1,59 @@
+# Both Workers, their containers and a Postgres, on this machine (spec 09).
+#
+#   docker compose -f deploy/cloudflare/dev.compose.yaml up --build
+#   docker compose -f deploy/cloudflare/dev.compose.yaml down -v   # start clean
+#
+# Cloudflare's local containers need Linux and a Docker engine on the same network as the
+# dev server. On Windows neither holds, so everything runs beside a private engine. That
+# engine needs `privileged`: use this for development only. It never touches a
+# Cloudflare account. Needs worker/.env and webhook/.env (see README.md).
+name: guardian-cloudflare-dev
+
+services:
+  engine:
+    image: docker:29-dind
+    privileged: true
+    command: ["dockerd", "--host=unix:///run/shared/docker.sock"]
+    volumes:
+      - socket:/run/shared
+      - engine:/var/lib/docker
+    ports:
+      - "127.0.0.1:8787:8787" # webhook
+      - "127.0.0.1:8788:8788" # worker
+    healthcheck:
+      test: ["CMD", "docker", "--host=unix:///run/shared/docker.sock", "version"]
+      interval: 2s
+      retries: 30
+
+  postgres:
+    image: postgres:16
+    network_mode: service:engine
+    environment:
+      POSTGRES_USER: guardian
+      POSTGRES_PASSWORD: local
+      POSTGRES_DB: guardian
+    volumes:
+      - database:/var/lib/postgresql/data
+
+  dev:
+    build:
+      context: ../..
+      dockerfile: deploy/cloudflare/dev.Dockerfile
+    network_mode: service:engine
+    environment:
+      DOCKER_HOST: unix:///run/shared/docker.sock
+    depends_on:
+      engine:
+        condition: service_healthy
+    volumes:
+      - socket:/run/shared
+      # Kept with the database: rows point at blobs, so losing one breaks the other.
+      - state:/repo/deploy/cloudflare/worker/.cloudflare/state
+      - ./worker/.env:/repo/deploy/cloudflare/worker/.env:ro
+      - ./webhook/.env:/repo/deploy/cloudflare/webhook/.env:ro
+
+volumes:
+  database:
+  state:
+  socket:
+  engine:

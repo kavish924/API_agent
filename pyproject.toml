@@ -24,7 +24,7 @@ dependencies = [
     "pyyaml>=6.0",  # .github/guardian.yml (spec 07 F7.16)
     "sqlalchemy>=2.0.30",
     "typer>=0.12",
-    "uvicorn>=0.29",  # serves the webhook locally and on Cloud Run
+    "uvicorn>=0.29",  # serves the webhook locally and the runner on Cloudflare
 ]
 
 [project.optional-dependencies]

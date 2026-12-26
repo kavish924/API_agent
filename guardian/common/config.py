@@ -29,6 +29,20 @@ class Settings(BaseSettings):
         default="sqlite:///guardian.db",
         validation_alias=AliasChoices("DATABASE_URL", "GUARDIAN_DATABASE_URL"),
     )
+
+    @field_validator("database_url", mode="after")
+    @classmethod
+    def _use_psycopg(cls, value: str) -> str:
+        # Hosts such as Neon hand out `postgresql://`; the installed driver is psycopg 3.
+        for prefix in ("postgres://", "postgresql://"):
+            if value.startswith(prefix):
+                return "postgresql+psycopg://" + value.removeprefix(prefix)
+        return value
+
+    # "cloudflare" inside the runner container (spec 09): blobs in R2, jobs as Workflow
+    # instances, the pause switch in KV. "local" everywhere else.
+    runtime: Literal["local", "cloudflare"] = "local"
+
     blob_dir: Path = Path(".guardian/blobs")
     # Local scratch space: unpacked SDK wheels for the agent's type checker.
     work_dir: Path = Path(".guardian/work")
@@ -61,9 +75,10 @@ class Settings(BaseSettings):
     # Changed lines allowed per finding in a model-written diff (F5.9).
     fix_line_cap: int = 40
 
-    # Verification: "static" (interim L1/L2, no repo code runs) or "docker" (spec 06
-    # two-phase sandbox on the local Docker engine, L1-L3).
-    verify_mode: Literal["static", "docker"] = "static"
+    # Verification: "static" (interim L1/L2, no repo code runs), or the spec 06 two-phase
+    # sandbox (L1-L3) on the local Docker engine ("docker") or in separate Cloudflare
+    # containers ("cloudflare", only inside the runner container).
+    verify_mode: Literal["static", "docker", "cloudflare"] = "static"
 
     # Agent fixer budgets (spec 11 F11.15, F11.16).
     agent_max_steps: int = 12

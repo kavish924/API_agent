@@ -41,8 +41,12 @@ def _names(items: Any) -> list[str]:
     return [str(item["full_name"]) for item in items or [] if isinstance(item, dict)]
 
 
-def _activate(ctx: AppContext, installation_id: int, names: Iterable[str]) -> list[str]:
-    """Upsert active rows; return the repos that were not active before."""
+def _activate(ctx: AppContext, installation_id: int, names: Iterable[str]) -> tuple[list[str], int]:
+    """Upsert active rows and queue their catch-up runs; (newly active repos, runs).
+
+    The runs are queued before the rows are committed. If queueing fails, the repos stay
+    inactive, so a retry of the event finds them again instead of losing the runs.
+    """
     fresh: list[str] = []
     with session_scope(ctx.sessions) as session:
         for name in names:
@@ -57,7 +61,7 @@ def _activate(ctx: AppContext, installation_id: int, names: Iterable[str]) -> li
             elif not row.active:
                 row.active = True
                 fresh.append(name)
-    return fresh
+        return fresh, catch_up(ctx, installation_id, fresh)
 
 
 def _deactivate(ctx: AppContext, installation_id: int, names: Iterable[str] | None) -> list[str]:
@@ -114,23 +118,20 @@ def apply_event(ctx: AppContext, event: str, payload: dict[str, Any]) -> Install
         return change
     if event == "installation" and (event, action) in ACTIVATE:
         names = _names(payload.get("repositories"))
-        change.activated = _activate(ctx, installation_id, names)
         if action == "unsuspend" and not names:
             with session_scope(ctx.sessions) as session:
                 for row in session.scalars(
                     select(Repo).where(Repo.installation_id == installation_id)
                 ):
-                    if not row.active:
-                        row.active = True
-                        change.activated.append(row.full_name)
+                    names.append(row.full_name)
+        change.activated, change.runs_enqueued = _activate(ctx, installation_id, names)
     elif event == "installation" and (event, action) in DEACTIVATE:
         change.deactivated = _deactivate(ctx, installation_id, None)
     elif event == "installation_repositories":
-        change.activated = _activate(
+        change.activated, change.runs_enqueued = _activate(
             ctx, installation_id, _names(payload.get("repositories_added"))
         )
         change.deactivated = _deactivate(
             ctx, installation_id, _names(payload.get("repositories_removed"))
         )
-    change.runs_enqueued = catch_up(ctx, installation_id, change.activated)
     return change

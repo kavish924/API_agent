@@ -68,19 +68,20 @@ flowchart LR
         OUT["Draft upgrade PR<br/>or issue"]
     end
 
-    subgraph GCP["API Change Guardian on GCP"]
-        APP["App service<br/>Cloud Run webhooks"]
-        SCH["Cloud Scheduler<br/>daily poll"]
-        Q["Pub/Sub<br/>poll and run jobs"]
-        subgraph VM["Worker (Compute Engine VM)"]
+    subgraph CF["API Change Guardian on Cloudflare"]
+        APP["Webhook Worker<br/>signature check"]
+        SCH["Cron Trigger<br/>daily poll"]
+        Q["Workflow<br/>one instance per job"]
+        subgraph RUN["Runner container"]
             W1["1 Watcher"] --> W2["2 Change records<br/>extract + API diff"] --> W3["3 Scanner"]
-            W3 --> W4["4 Fixer<br/>codemods · agent · AST guard"] --> W5["5 Sandbox runner<br/>Docker · L1 to L3"] --> W6["6 PR writer"]
+            W3 --> W4["4 Fixer<br/>codemods · agent · AST guard"] --> W5["5 Verifier<br/>L1 to L3"] --> W6["6 PR writer"]
         end
-        SQL[("Cloud SQL")]
-        GCS[("Cloud Storage")]
-        SM["Secret Manager"]
-        VAI["Vertex AI"]
+        SBX["Sandbox containers<br/>no secrets, PyPI only"]
+        R2[("R2 blobs")]
     end
+
+    NEON[("Neon Postgres")]
+    GEM["Gemini API"]
 
     PYPI["PyPI"]
     DOCS["Provider docs<br/>deprecation pages"]
@@ -92,11 +93,11 @@ flowchart LR
     DOCS --> W1
     REPO -->|clone| W3
     W6 -->|open PR| OUT
-    VM --> SQL
-    VM --> GCS
-    VM --> SM
-    VM --> VAI
-    VM --> PYPI
+    W5 --> SBX --> PYPI
+    RUN --> R2
+    RUN --> NEON
+    RUN --> GEM
+    RUN --> PYPI
 ```
 
 Locally, the same pipeline runs from a CLI with SQLite and Docker, and needs no GitHub
@@ -195,12 +196,13 @@ python -m pytest
 python -m guardian.cli --help
 ```
 
-Local runs need Python 3.11+. Docker is needed from Phase 3, for the sandbox. Deploying to GCP is scripted in `deploy/`
-(see [`specs/09-gcp-deployment.md`](specs/09-gcp-deployment.md)).
+Local runs need Python 3.11+. Docker is needed from Phase 3, for the sandbox. The Cloudflare
+deployment is scripted in [`deploy/cloudflare/`](deploy/cloudflare/README.md) and has not been
+deployed yet (see [`specs/09-cloudflare-deployment.md`](specs/09-cloudflare-deployment.md)).
 
 Stack: Python, FastAPI, Pydantic, SQLAlchemy, libcst, griffe, Docker, GitHub App
-(REST API); on GCP: Cloud Scheduler, Cloud Run, Pub/Sub, Compute Engine, Cloud SQL,
-Cloud Storage, Secret Manager, Vertex AI → full rationale in
+(REST API); hosted on Cloudflare: Workers, Workflows, Containers, R2, KV; Neon
+Postgres; Gemini → full rationale in
 [`docs/tech-stack.md`](docs/tech-stack.md).
 
 ---
@@ -214,7 +216,7 @@ Cloud Storage, Secret Manager, Vertex AI → full rationale in
 | 3 | Bump editor · codemods · single-shot fixer · AST guard · two-phase sandbox · `guardian run` end to end locally |
 | 4 | Agent fixer with tools, budgets and step logging · fix eval comparing codemods, single-shot and agent |
 | 5 | GitHub App: installs, fan-out, draft upgrade PR, issue fallback · API-level changes: deprecation page, literal scan, replacement fix |
-| 6 | GCP deployment: Cloud Scheduler, Cloud Run, Pub/Sub, worker VM, Cloud SQL, Secret Manager, Vertex AI |
+| 6 | Cloudflare deployment: webhook Worker, cron, jobs Workflow, runner and sandbox containers, R2, Neon Postgres |
 | 7 | Replay eval on the deployed app · README results · demo video · buffer |
 
 Progress is tracked in [`CHECKLIST.md`](CHECKLIST.md).

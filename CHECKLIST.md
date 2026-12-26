@@ -17,7 +17,7 @@ fixes hard cases with an agent.
 | 3 | 3 | Bump, fix and verify from the CLI | 05, 06 |
 | 4 | 4 | Agent fixer | 11 |
 | 5 | 5 | GitHub App and API-level changes | 07, 10 |
-| 6 | 6 | Google Cloud | 09 |
+| 6 | 6 | Cloudflare | 09 |
 | 7 | 7 | Evals, README, demo | 08 |
 
 **The core of the project:** the scanner (Phase 2) decides whether the app speaks, and
@@ -34,7 +34,7 @@ If time is short, protect those two.
 - [x] Spike: fetch OpenAI's deprecations page with a plain HTTP client; check the text is stable enough to diff
 - [ ] Decide: keep both providers, or swap one if fixable changes are too few — spike recommends keeping both (Stripe supplies the SDK renames)
 - [x] Apply the spike's changes to specs 01, 02, 03, 04 and 10 before approving them
-- [ ] Decide how the LLM is reached in weeks 1–5: Vertex AI from day one, or a direct API key until week 6
+- [x] Decide how the LLM is reached — Gemini with an API key, locally and deployed (2026-12-11, 2026-12-26)
 - [ ] Confirm the chosen model supports tool use and structured output
 - [ ] Start a list of candidate real repos for the scanner eval (need 6–8, pinned just before a known break)
 - [ ] Export PRD v3 into the repo so the public docs do not link to a private page
@@ -151,7 +151,7 @@ If time is short, protect those two.
 ## Phase 3 — Bump, fix and verify (week 3)
 
 ### Fix generation (spec 05)
-- [ ] Specs 05 and 06 marked `Approved` — 05 approved 2026-11-24; 06 waits for the GCP Docker host
+- [ ] Specs 05 and 06 marked `Approved` — 05 approved 2026-11-24; 06 is built and passes on Docker and Cloudflare containers; waiting for approval
 - [x] Bump editor: rewrites only the pinned version [F5.1] — requirements (incl. `-r`), PEP 621, Poetry; lock files listed for the sandbox
 - [x] Codemods: parameter rename, symbol rename, import path, literal replacement [F5.3]
 - [x] Single-shot fixer (one LLM call, no tools) [F5.4] — tested with the stub; needs a real model
@@ -258,36 +258,33 @@ If time is short, protect those two.
 
 ---
 
-## Phase 6 — Google Cloud (week 6)
+## Phase 6 — Cloudflare (week 6)
+
+Hosting moved from Google Cloud on 2026-12-26, before anything was deployed. Ticked items
+are built and checked locally with `deploy/cloudflare/dev.compose.yaml`.
 
 - [ ] Spec 09 marked `Approved`
-- [ ] GCP project created; billing linked; **budget alert set first** [F9.15]
-- [ ] Region chosen for Vertex AI model availability
-- [ ] Decision: Cloud SQL or Firestore
-- [ ] Two service accounts with minimum roles [F9.10]
-- [ ] Secret Manager holds the App private key and webhook secret [F9.8]
-- [ ] Pub/Sub topic, pull subscription, dead-letter topic [F9.2]
-- [ ] Pub/Sub `JobQueue` implementation; lease extension during a run [F9.3, F9.4]
-- [ ] Cloud Scheduler publishes the daily `poll` job [F9.17]
-- [ ] Worker-side fan-out publishes `run` jobs [F9.18]
-- [ ] Cloud Storage `BlobStore` implementation [F9.7]
-- [ ] Cloud SQL instance; migrations applied; worker connects [F9.6]
-- [ ] Vertex AI LLM client implementation, incl. tool use [F9.9]
-- [ ] Webhook service deployed to Cloud Run; max instances capped [F9.1]
-- [ ] Worker VM with Docker; worker as a systemd service [F9.3, F9.16]
-- [ ] Firewall rule blocks sandbox networks from 169.254.169.254 [F9.11]
-- [ ] No public inbound ports on the VM [F9.12]
-- [ ] Pause switch that flips without a deploy [F9.19]
-- [ ] Deploy and teardown scripts in `deploy/` [F9.13]
-- [ ] Logs in Cloud Logging; alert on dead-lettered messages [F9.14]
-- [ ] GitHub App webhook URL switched to the Cloud Run URL
+- [x] Decision: database — Neon Postgres
+- [x] Webhook Worker, holding only its own secret [F9.1, F9.10]
+- [x] Jobs Workflow: one instance per job, three attempts, visible failure [F9.2, F9.4]
+- [x] Runner container with a one-at-a-time job service; migrates on start [F9.3, F9.6]
+- [x] Workflow `JobQueue`, R2 `BlobStore` and KV pause switch, with no credentials in the runner [F9.2, F9.7, F9.19]
+- [x] Cron Trigger starts the daily `poll` job; the runner fans out `run` jobs [F9.17, F9.18]
+- [x] Sandbox in separate containers: PyPI only for installs, no network for checks [F9.11]
+- [x] Gemini LLM client, incl. tool use [F9.9]
+- [x] Deploy, teardown and pause scripts in `deploy/cloudflare/` (dry run only) [F9.13]
+- [ ] Workers Paid turned on; **budget alert set first** [F9.15]
+- [ ] Neon database created
+- [ ] Worker secrets set by the deploy script [F9.8]
+- [ ] Both Workers deployed; only the webhook has a public address [F9.12]
+- [ ] Alert on failed jobs [F9.14]
+- [ ] GitHub App webhook URL set to the webhook Worker
 
 **Exit**
-- [ ] Deploy script works on an empty project
+- [x] Duplicate delivery, failing job, killed runner and pause tests pass locally
+- [ ] Deploy script works on an empty account
 - [ ] A scheduled poll leads to a draft upgrade PR on a test repo with no manual step
-- [ ] Metadata canary passes on the deployed VM
-- [ ] Duplicate delivery, poison message, VM restart and pause tests pass
-- [ ] Cloud Run service account cannot read the App key or reach the database
+- [ ] Network canaries pass on the deployed sandbox
 - [ ] Spec 09 marked `Verified`
 
 ---
@@ -310,7 +307,7 @@ If time is short, protect those two.
 - [ ] All specs marked `Verified`; open questions closed or recorded as decisions
 
 **Exit**
-- [ ] A real SDK release produces a draft upgrade PR on at least 2 real repositories on the GCP deployment
+- [ ] A real SDK release produces a draft upgrade PR on at least 2 real repositories on the Cloudflare deployment
 - [ ] One API-level change produces a PR or issue end to end
 - [ ] Public repo has tests, eval data, fixture repos, agent trajectories and the deploy script
 
@@ -324,7 +321,7 @@ guard and the agent fixer are not on this list.
 1. [ ] Drop `stripe`; ship with `openai` only
 2. [ ] Drop L3 test verification; report L1 and L2 only
 3. [ ] API-level changes report by issue only; no auto-fix
-4. [ ] Replace Cloud SQL with SQLite on the worker VM's disk
+4. [ ] Replace Neon with SQLite on the runner, backed up to R2
 5. [ ] Drop issue-only mode
 
 ## Stretch goals

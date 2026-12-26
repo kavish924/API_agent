@@ -12,7 +12,7 @@
 | **Timeline** | 7 weeks |
 | **Language** | Python only |
 | **Providers** | openai-python, stripe-python; OpenAI deprecation notices |
-| **Hosting** | Google Cloud |
+| **Hosting** | Cloudflare, with Neon Postgres |
 
 ---
 
@@ -49,9 +49,9 @@ with the provider's recommended replacement.
 
 | Component | Responsibility | Key detail |
 |---|---|---|
-| **Scheduler** | Start the daily poll | Cloud Scheduler when deployed; `guardian poll` locally |
-| **App service** | Receive installation webhooks | FastAPI on Cloud Run; signature check; publishes a job; no database access |
-| **Job queue** | Carry `poll`, `run` and `event` jobs | Pub/Sub when deployed, in-process locally |
+| **Scheduler** | Start the daily poll | A Cron Trigger when deployed; `guardian poll` locally |
+| **App service** | Receive installation webhooks | A Cloudflare Worker (FastAPI locally); signature check; starts a job; no database access |
+| **Job queue** | Carry `poll`, `run` and `event` jobs | Cloudflare Workflows when deployed, in-process locally |
 | **Watcher** | Detect new releases and page changes | ETags; cache keyed on source and version with revisions; release gate; fan-out |
 | **API differ** | Facts about the SDK | griffe, static load; gate diff and run diff; symbol lookup |
 | **LLM extractor** | Notes and pages → change records | Strict schema; evidence-quote check; **no tools** |
@@ -173,9 +173,9 @@ with the provider's recommended replacement.
 | Agent | Fixed tool list; no shell, network, GitHub or write access; path confinement; secret-file deny list; budgets |
 | Generated code | Every model-written diff passes the AST guard; the app has no Workflows permission |
 | Sandbox | No secrets; PyPI-only network for install, none for run; non-root; resource and time limits |
-| Cloud | Metadata server blocked from sandbox containers; separate minimum-role service accounts; secrets only in Secret Manager |
+| Cloud | Repo code runs in separate containers with no secrets; the public webhook holds only its own secret; secrets only in Worker secrets |
 | Blast radius | Release gate; drafts only; a global pause switch that stops all deliveries without a deploy |
-| Reliability | Idempotent runs; Pub/Sub redelivery with backoff and a dead-letter topic; GitHub secondary rate limits handled |
+| Reliability | Idempotent runs; three attempts per job, then a visible failed instance; GitHub secondary rate limits handled |
 | Observability | Every LLM call and agent step logged with cost; a per-run log of changes considered, matched and skipped |
 | Performance | 500-file scan in under 30 seconds; a run in under 15 minutes |
 | Cost | Extraction cached per document; the gate stops fan-out for harmless releases; agent budget per finding; budget alert on the project |
@@ -217,10 +217,10 @@ Each stage is evaluated separately (full plan in
 | End-to-end | Replay of historical releases | False-alert < 10%; result within 24 hours of release |
 
 **Success =** a real SDK release produces a draft upgrade PR on at least 2 real
-repositories through the GCP deployment; one API-level change produces a PR or issue
+repositories through the Cloudflare deployment; one API-level change produces a PR or issue
 end to end; published eval numbers including the agent comparison, whether or not they
 meet the targets; README with architecture diagram, threat model, limitations and demo
-video; public repo with tests, a one-command local setup and a scripted GCP deployment.
+video; public repo with tests, a one-command local setup and a scripted Cloudflare deployment.
 
 ---
 

@@ -1,7 +1,7 @@
 """Application context: the explicit set of dependencies every pipeline stage receives.
 
 Stages take a context instead of reaching for globals, so the same code runs from the
-CLI, from tests and (later) from the Pub/Sub worker with different implementations.
+CLI, from tests and from the Cloudflare runner with different implementations.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from dataclasses import dataclass
 import httpx
 from sqlalchemy import Engine
 
+from guardian.cloud.adapters import R2BlobStore, RemotePause, WorkflowQueue
 from guardian.common.blobstore import BlobStore, LocalBlobStore
 from guardian.common.config import Settings, get_settings
 from guardian.common.db import SessionFactory, make_engine, make_session_factory
@@ -71,6 +72,11 @@ def build_context(
             settings.github_app_id, settings.github_private_key.get_secret_value()
         )
         github = GitHubApp(client, credentials, sleep=sleep)
+    remote_pause: RemotePause | None = None
+    if settings.runtime == "cloudflare":
+        blobs = blobs or R2BlobStore(client)
+        queue = queue or WorkflowQueue(client)
+        remote_pause = RemotePause(client)
     engine = make_engine(settings.database_url)
     sessions = make_session_factory(engine)
     model = settings.llm_model or DEFAULT_MODELS.get(settings.llm_provider, "unset")
@@ -88,7 +94,7 @@ def build_context(
             pricing=pricing,
         ),
         http=client,
-        is_paused=lambda: settings.paused,
+        is_paused=lambda: settings.paused or (remote_pause is not None and remote_pause()),
         sleep=sleep,
         github=github,
     )

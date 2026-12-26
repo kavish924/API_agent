@@ -1,7 +1,7 @@
 # API Change Guardian — Tech Stack
 
 Chosen for a 7-week build, per PRD v3. Every choice maps to a requirement. The
-application is Python-only; hosting is Google Cloud.
+application is Python; the hosting layer on Cloudflare is a little TypeScript.
 
 ---
 
@@ -36,8 +36,8 @@ and agent frameworks (see section 4).
 
 | Concern | Choice | Notes |
 |---|---|---|
-| Access | **Vertex AI**, authenticated by service account | No LLM API key to store; billing stays in the GCP project |
-| Model | Open: Claude or Gemini on Vertex AI | Must support structured output and tool use. A small model for extraction, a stronger one for the agent; decided from eval results and cost |
+| Access | **Gemini API**, with an API key | The same client locally and deployed; one secret to store |
+| Model | Gemini 3.8 Flash by default; open until the evals run | Must support structured output and tool use. A small model for extraction, a stronger one for the agent; decided from eval results and cost |
 | Extraction | One call per release note or page entry, cached | **No tools**; schema-validated output; never repeated per repo |
 | Fixing | Agent with tool use, only when no codemod applies | Budget per finding; every proposed patch passes the AST guard |
 | Baseline | Single-shot fixer: one call, no tools | Kept so the evals can compare it with the agent |
@@ -62,12 +62,12 @@ and agent frameworks (see section 4).
 
 ## 5. Storage and queueing
 
-| Concern | Local | On GCP | Why |
+| Concern | Local | On Cloudflare | Why |
 |---|---|---|---|
-| Database | **SQLite** | **Cloud SQL for Postgres** | Same schema through SQLAlchemy; no server needed locally |
-| Job queue | In-process | **Pub/Sub** (pull subscription, dead-letter topic) | Three job types: `poll`, `run`, `event`. Redelivery is safe because runs are idempotent |
-| Scheduler | Run `guardian poll` by hand | **Cloud Scheduler** | Publishes the daily poll job |
-| Blob storage | Local directory | **Cloud Storage** | Raw release notes, page snapshots, API-diff JSON, run output, eval results |
+| Database | **SQLite** | **Neon Postgres** | Same schema through SQLAlchemy; no server needed locally |
+| Job queue | In-process | **Workflows** (one instance per job, three attempts) | Three job types: `poll`, `run`, `event`. Redelivery is safe because the job ID is the instance ID and runs are idempotent |
+| Scheduler | Run `guardian poll` by hand | **Cron Trigger** | Starts the daily poll job |
+| Blob storage | Local directory | **R2** | Raw release notes, page snapshots, API-diff JSON, run output, eval results |
 
 ---
 
@@ -75,7 +75,7 @@ and agent frameworks (see section 4).
 
 | Choice | Role | Constraints |
 |---|---|---|
-| **Docker** | Runs untrusted repo code to verify a patch, and type-checks the agent's candidate patches | Phase 1 install: PyPI-only network through an allow-listing proxy, no secrets. Phase 2 run: no network. Non-root, CPU, memory and time limits |
+| **Docker** locally, **Cloudflare Containers** when deployed | Runs untrusted repo code to verify a patch, and type-checks the agent's candidate patches | Phase 1 install: PyPI-only network through an allow-listing proxy, no secrets. Phase 2 run: no network. Non-root, CPU, memory and time limits |
 | `compileall`, **Ruff**, **Pyright**, **pytest** | Checks inside the sandbox | Give verification levels L1 (compile and lint), L2 (types against the new SDK), L3 (tests) |
 | The repo's own lock tool (`uv`, Poetry) | Regenerates the lock file after the version bump | Runs inside the install phase only |
 
@@ -102,23 +102,24 @@ No Workflows permission, so the app cannot change CI workflow files.
 
 ---
 
-## 8. Google Cloud services
+## 8. Hosting services
 
 | Service | Used for |
 |---|---|
-| **Cloud Scheduler** | Daily poll job |
-| **Cloud Run** | Webhook service; scales to zero; max instances capped |
-| **Pub/Sub** | Job queue with a dead-letter topic |
-| **Compute Engine** | One small VM with Docker: the worker and its sandbox |
-| **Cloud SQL for Postgres** | All tables |
-| **Cloud Storage** | Blob store |
-| **Secret Manager** | GitHub App private key and webhook secret |
-| **Vertex AI** | Extraction and the agent |
-| **Artifact Registry** + Cloud Build | Container images and deploys |
-| **Cloud Logging** and **Monitoring** | Logs, dead-letter alert, budget alert |
+| **Cloudflare Workers** | The public webhook, and the private worker that owns everything else |
+| **Cron Triggers** | Daily poll job |
+| **Workflows** | One durable instance per job, with retries and a visible failure |
+| **Containers** | One runner (the Python pipeline) and one sandbox per environment |
+| **R2** | Blob store |
+| **KV** | Pause switch |
+| **Worker secrets** | GitHub App key, webhook secret, database URL, Gemini key |
+| **Workers Logs** | Structured logs |
+| **Neon** | Postgres, for all tables |
+| **Gemini API** | Extraction and the agent |
 
-The worker is a VM, not Cloud Run, because the sandbox must start containers with the
-network switched off.
+Jobs use Workflows, not Queues, because a queue consumer stops after 15 minutes and a
+verification can take longer. Repo code gets its own containers, so it never shares a
+machine with the secrets.
 
 ---
 
@@ -130,8 +131,8 @@ network switched off.
 | Testing | pytest |
 | Dependency management | uv |
 | CI | GitHub Actions: lint, types, tests on every push |
-| Config and secrets | Environment variables (`.env` locally, Secret Manager on GCP); no secret ever enters the sandbox or an agent tool result |
-| Deployment | `gcloud` scripts in `deploy/` |
+| Config and secrets | Environment variables (`.env` locally, Worker secrets on Cloudflare); no secret ever enters the sandbox or an agent tool result |
+| Deployment | The `cf` CLI and PowerShell scripts in `deploy/cloudflare/` |
 | Diagrams | Mermaid (see [`architecture.md`](./architecture.md)) |
 
 ---
@@ -140,12 +141,12 @@ network switched off.
 
 | Requirement (PRD v3) | Stack pieces |
 |---|---|
-| FR1 Change watching and fan-out | Cloud Scheduler, Pub/Sub, httpx with ETags, packaging, tomllib, Typer |
-| FR2 SDK change records | GitHub REST API, Vertex AI (structured output), Pydantic, griffe |
-| FR3 API-level changes | httpx, blob-store snapshots, Vertex AI, libcst literal matching |
+| FR1 Change watching and fan-out | Cron Triggers, Workflows, httpx with ETags, packaging, tomllib, Typer |
+| FR2 SDK change records | GitHub REST API, Gemini (structured output), Pydantic, griffe |
+| FR3 API-level changes | httpx, blob-store snapshots, Gemini, libcst literal matching |
 | FR4 Repo scanning | libcst metadata providers |
 | FR5 Fix generation | Bump editor, libcst codemods, agent loop with tool use, AST guard |
 | FR6 Verification | Docker, Ruff, Pyright, pytest |
 | FR7 GitHub integration | GitHub App, installation tokens, REST API |
-| Observability | `llm_calls` and `agent_steps` tables, structured logs, Cloud Logging |
-| Hosting | Cloud Run, Pub/Sub, Compute Engine, Cloud SQL, Secret Manager |
+| Observability | `llm_calls` and `agent_steps` tables, structured logs, Workers Logs |
+| Hosting | Cloudflare Workers, Workflows, Containers, R2, KV; Neon Postgres |

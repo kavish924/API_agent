@@ -7,7 +7,7 @@ Status: Verified · Phase: 0 · PRD v3 ref: §8 · Depends on: —
 ## Goal
 Stand up the project skeleton so every later spec builds on stable ground: package
 layout, configuration, database schema, the interfaces that let the same code run
-locally and on GCP, the CLI entry point, and CI.
+locally and on Cloudflare, the CLI entry point, and CI.
 
 ## User stories
 - As a developer, I can clone the repo and set up a working local environment with one
@@ -22,9 +22,9 @@ locally and on GCP, the CLI entry point, and CI.
 | F0.2 | Config module loads from environment variables (`.env` locally); secrets never hardcoded; a `.env.example` is committed |
 | F0.3 | Migrations (Alembic) create the tables in "Data model" below |
 | F0.4 | One SQLAlchemy layer: SQLite for local development and tests, Postgres when deployed; switching `DATABASE_URL` needs no code change |
-| F0.5 | `pipeline.poll()` and `pipeline.run(RunRequest) -> RunResult` are plain functions. A `JobQueue` interface carries three job types (`poll`, `run`, `event`); the local implementation is in-process, the Pub/Sub implementation is spec 09 |
-| F0.6 | Shared LLM client wrapper supporting structured output and tool use. It logs every call to `llm_calls` (inputs, outputs, model, tokens, latency, cost). All later specs use it, never a raw SDK call. Vertex AI implementation plus a scriptable stub for tests |
-| F0.7 | `BlobStore` interface for raw release notes, page snapshots, diff JSON and run output: local-directory implementation here, Cloud Storage implementation in spec 09 |
+| F0.5 | `pipeline.poll()` and `pipeline.run(RunRequest) -> RunResult` are plain functions. A `JobQueue` interface carries three job types (`poll`, `run`, `event`); the local implementation is in-process, the Cloudflare Workflows implementation is spec 09 |
+| F0.6 | Shared LLM client wrapper supporting structured output and tool use. It logs every call to `llm_calls` (inputs, outputs, model, tokens, latency, cost). All later specs use it, never a raw SDK call. Gemini implementation plus a scriptable stub for tests |
+| F0.7 | `BlobStore` interface for raw release notes, page snapshots, diff JSON and run output: local-directory implementation here, R2 implementation in spec 09 |
 | F0.8 | Structured JSON logging to stdout with a run ID on every line |
 | F0.9 | Retry-with-backoff helper for HTTP calls (GitHub, PyPI, provider pages) that honours `Retry-After` and GitHub secondary rate limits |
 | F0.10 | CLI skeleton (`guardian`, Typer) with `poll`, `run` and `ingest` wired to the pipeline; stages may be stubs at this point |
@@ -61,7 +61,7 @@ Confidence is per run, because it depends on the run's API diff; it is stored on
 - No Redis, RQ or Celery, and no docker compose for services. Docker is needed only
   for the sandbox (spec 06).
 - Keep every stage a function of explicit inputs so specs 01–06 and 11 are testable
-  without GitHub or GCP.
+  without GitHub or Cloudflare.
 - The stub LLM takes a script of responses, including tool calls, so agent tests are
   deterministic.
 
