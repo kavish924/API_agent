@@ -164,21 +164,21 @@ If time is short, protect those two.
 - [x] Adversarial diff test set for the guard written and passing — `tests/test_fix_guard.py`
 
 ### Verification (spec 06)
-- [ ] Install phase: PyPI-only network through an allow-listing proxy, no secrets [F6.1]
-- [ ] Run phase: no network [F6.2]
-- [ ] `base` (default branch, pinned SDK) and `fixed` (bumped, patched) environments
-- [ ] L1, L2, L3 against the baseline [F6.3–F6.5]
-- [ ] "Could not run" and `tests: none` handling [F6.6]
+- [x] Install phase: PyPI-only network through an allow-listing proxy, no secrets [F6.1]
+- [x] Run phase: no network [F6.2]
+- [x] `base` (default branch, pinned SDK) and `fixed` (bumped, patched) environments
+- [x] L1, L2, L3 against the baseline [F6.3–F6.5]
+- [x] "Could not run" and `tests: none` handling [F6.6]
 - [ ] Up to 2 retries; best attempt kept [F6.8]
 - [ ] No L1 → outcome `unverified` [F6.9]
-- [ ] Non-root, resource limits, timeout, cleanup [F6.10]
-- [ ] Canaries: no network in run phase; only PyPI in install phase; metadata address blocked; no secrets in the container [F6.11]
+- [x] Non-root, resource limits, timeout, cleanup [F6.10]
+- [x] Canaries: no network in run phase; only PyPI in install phase; metadata address blocked; no secrets in the container [F6.11]
 - [ ] Lock regeneration in the install phase [F6.14]
 - [ ] Partial-patch rule for remaining call sites [F6.16]
 
 **Exit**
 - [ ] `guardian run` on a local repo produces one patch with bump and fix, and a verification level
-- [ ] All security canaries pass
+- [x] All security canaries pass
 - [ ] Specs 05 and 06 marked `Verified`
 
 ---
