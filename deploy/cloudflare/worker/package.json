@@ -1,0 +1,12 @@
+{
+  "name": "guardian-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "cf dev",
+    "build": "cf build",
+    "types": "cf workers types",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": { "@cloudflare/vite-plugin": "2.2.3", "cf": "1.4.0" }
+}

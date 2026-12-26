@@ -1,7 +1,8 @@
 """Job queue interface (spec 00 F0.5).
 
 Three job types travel on the queue. The in-process implementation here runs them in
-the same process for local use and tests; the Pub/Sub implementation is spec 09.
+the same process for local use and tests; the Cloudflare Workflows implementation is
+`guardian/cloud/adapters.py` (spec 09).
 """
 
 from __future__ import annotations
@@ -45,7 +46,7 @@ class InProcessQueue:
         self._jobs: deque[Job] = deque()
         self._handlers: dict[JobType, Handler] = {}
         # Jobs whose handler raised, with the error. One failed job never stops the
-        # rest of the queue (the Pub/Sub queue of spec 09 dead-letters them instead).
+        # rest of the queue (on Cloudflare the job's Workflow retries it instead).
         self.failed: list[tuple[Job, str]] = []
 
     def register(self, job_type: JobType, handler: Handler) -> None:

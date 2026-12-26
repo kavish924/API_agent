@@ -25,7 +25,7 @@ from guardian.apilevel.run import latest_upcoming, record_api_run, run_api
 from guardian.apilevel.source import API_SOURCES, ApiSource, api_source, poll_api_source
 from guardian.common.context import AppContext
 from guardian.common.db import session_scope
-from guardian.common.jobs import InProcessQueue, Job, JobType
+from guardian.common.jobs import Handler, InProcessQueue, Job, JobType
 from guardian.common.log import get_logger, run_context
 from guardian.common.models import Repo
 from guardian.fix import (
@@ -62,7 +62,8 @@ from guardian.pipeline.types import (
     RunRequest,
     RunResult,
 )
-from guardian.sandbox.docker import DockerSandbox, SandboxError, SandboxRun
+from guardian.sandbox.cloudflare import CloudflareSandbox
+from guardian.sandbox.docker import DockerSandbox, Sandbox, SandboxError, SandboxRun
 from guardian.scan.analyzer import Finding
 from guardian.scan.scanner import scan_repo
 from guardian.scan.store import (
@@ -89,6 +90,7 @@ __all__ = [
     "RunResult",
     "fan_out",
     "handle_event",
+    "job_handlers",
     "poll",
     "register_handlers",
     "run",
@@ -441,7 +443,7 @@ def _verify(
 ) -> Verification | None:
     """Verify the patch and record the level on the result.
 
-    `verify_mode=docker` runs the two-phase sandbox (spec 06, L1-L3); otherwise the
+    `docker` and `cloudflare` run the two-phase sandbox (spec 06, L1-L3); otherwise the
     interim static L1/L2 check runs (decision 2026-11-25).
     """
     if not patch.count(FIXED):
@@ -452,15 +454,20 @@ def _verify(
         if fix.status != FIXED:
             finding = findings[fix.index]
             left.setdefault(finding.file, []).append(finding.line)
-    if ctx.settings.verify_mode == "docker":
-        sandbox = DockerSandbox((ctx.settings.work_dir / "sandbox").resolve())
+    if ctx.settings.verify_mode != "static":
+        scratch = (ctx.settings.work_dir / "sandbox").resolve()
+        sandbox: Sandbox = (
+            CloudflareSandbox(scratch, ctx.http)
+            if ctx.settings.verify_mode == "cloudflare"
+            else DockerSandbox(scratch)
+        )
         run = SandboxRun(sandbox, checkout, base_pins)
         try:
             sandbox.ensure_ready()
             verification = run.verify(patch.files, fixed_pins=fixed_pins, report_only_lines=left)
         except SandboxError as exc:
             verification = Verification(
-                level=L0, notes=[f"sandbox failed: {exc}"], method="Docker sandbox"
+                level=L0, notes=[f"sandbox failed: {exc}"], method=sandbox.method
             )
         finally:
             run.close()
@@ -657,18 +664,41 @@ def handle_event(payload: dict[str, Any], ctx: AppContext) -> EventResult:
         )
 
 
-def register_handlers(queue: InProcessQueue, ctx: AppContext) -> None:
-    """Connect the three job types to their entry points."""
+class JobIncomplete(Exception):
+    """The job ended on an outside failure (a source, GitHub) and is worth retrying."""
+
+
+def _finished(result: PollResult | RunResult, *incomplete: str) -> None:
+    outcomes = {result.outcome, getattr(result, "delivery", None)}
+    for outcome in incomplete:
+        if outcome in outcomes:
+            detail = result.reason if isinstance(result, RunResult) else "; ".join(result.errors)
+            raise JobIncomplete(f"{outcome}: {detail}")
+
+
+def job_handlers(ctx: AppContext) -> dict[JobType, Handler]:
+    """The entry point of each job type, for any queue or worker.
+
+    A handler raises when the job should be tried again: every source failed, a source a
+    run needs failed, or GitHub refused the delivery. The outcome itself is recorded.
+    """
 
     def on_poll(_job: Job) -> None:
-        poll(ctx)
+        from guardian.pipeline.gated import gated_poll  # the gates import this module
+
+        _finished(gated_poll(ctx), POLL_FAILED)
 
     def on_run(job: Job) -> None:
-        run(RunRequest.model_validate(job.payload), ctx)
+        result = run(RunRequest.model_validate(job.payload), ctx)
+        _finished(result, SOURCE_ERROR, DELIVERY_FAILED)
 
     def on_event(job: Job) -> None:
         handle_event(job.payload, ctx)
 
-    queue.register(JobType.POLL, on_poll)
-    queue.register(JobType.RUN, on_run)
-    queue.register(JobType.EVENT, on_event)
+    return {JobType.POLL: on_poll, JobType.RUN: on_run, JobType.EVENT: on_event}
+
+
+def register_handlers(queue: InProcessQueue, ctx: AppContext) -> None:
+    """Connect the three job types to their entry points."""
+    for job_type, handler in job_handlers(ctx).items():
+        queue.register(job_type, handler)

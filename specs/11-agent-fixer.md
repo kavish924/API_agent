@@ -120,7 +120,7 @@ is measured against the single-shot fixer in spec 08.
 - 2026-11-25: `search_repo` takes a Python regular expression, capped at 200
   characters, with a time limit and long lines cut before matching. An invalid
   pattern is an error result, not a crash.
-- 2026-11-25: until the spec 06 sandbox exists (it waits for the GCP Docker host),
+- 2026-11-25: until the spec 06 sandbox exists (it waited for a Docker host),
   `run_typecheck` is a **static** check: the new SDK wheel is unpacked (never
   installed or imported) and mypy runs on a temporary copy of the repo's Python
   files with no config file (so no repo-configured plugins), no site-packages and

@@ -15,7 +15,8 @@ SessionFactory = sessionmaker[Session]
 
 
 def make_engine(url: str) -> Engine:
-    engine = create_engine(url)
+    # Hosted Postgres (Neon) drops idle connections, so check one before using it.
+    engine = create_engine(url, pool_pre_ping=not url.startswith("sqlite"))
     if engine.dialect.name == "sqlite":
         # SQLite ignores foreign keys unless asked, per connection.
         @event.listens_for(engine, "connect")

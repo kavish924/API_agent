@@ -1,0 +1,9 @@
+*
+!pyproject.toml
+!README.md
+!guardian
+!deploy/cloudflare
+**/__pycache__
+**/node_modules
+**/.cloudflare
+**/.env*

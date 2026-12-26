@@ -13,7 +13,6 @@ from typing import Annotated
 import typer
 
 from guardian import pipeline
-from guardian.apidiff.gate import make_diff_assessor
 from guardian.apilevel.source import API_SOURCES, api_source
 from guardian.apilevel.source import ingest as ingest_page
 from guardian.common import db
@@ -21,10 +20,9 @@ from guardian.common.config import get_settings
 from guardian.common.context import AppContext, build_context
 from guardian.common.jobs import InProcessQueue
 from guardian.common.log import configure_logging
-from guardian.extract.extractor import llm_available
-from guardian.extract.gate import make_release_assessor
 from guardian.github_app.webhook import create_app
-from guardian.pipeline.types import GATE_API_DIFF_ONLY, GATE_APPLIED, RunRequest
+from guardian.pipeline.gated import gated_poll
+from guardian.pipeline.types import RunRequest
 
 app = typer.Typer(
     help="API Change Guardian: applies provider changes to the code that depends on them.",
@@ -43,12 +41,7 @@ def _context() -> AppContext:
 def poll() -> None:
     """Check every change source and start runs for changes that pass the release gate."""
     ctx = _context()
-    if llm_available(ctx.llm):
-        # The full gate: release notes (extraction) and the API diff together.
-        result = pipeline.poll(ctx, assessor=make_release_assessor(ctx), gate_label=GATE_APPLIED)
-    else:
-        # No model configured: the gate can only look at the code.
-        result = pipeline.poll(ctx, assessor=make_diff_assessor(ctx), gate_label=GATE_API_DIFF_ONLY)
+    result = gated_poll(ctx)
     typer.echo(result.model_dump_json())
 
 
@@ -127,8 +120,8 @@ def serve(
 ) -> None:
     """Serve the GitHub App webhook (spec 07) and run its jobs in this process.
 
-    For local use behind a tunnel. On GCP the webhook runs on Cloud Run and jobs go
-    through Pub/Sub to the worker (spec 09).
+    For local use behind a tunnel. On Cloudflare the webhook is a Worker and jobs
+    go through a Workflow to the runner container (spec 09).
     """
     ctx = _context()
     secret = ctx.settings.github_webhook_secret

@@ -44,7 +44,7 @@ def test_queue_invokes_all_three_job_types(
     ctx: AppContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     called: list[str] = []
-    monkeypatch.setattr(pipeline, "poll", lambda c: called.append("poll"))
+    monkeypatch.setattr(pipeline, "poll", lambda c, *, assessor, gate_label: called.append("poll"))
     monkeypatch.setattr(pipeline, "run", lambda request, c: called.append(request.target))
     monkeypatch.setattr(
         pipeline, "handle_event", lambda payload, c: called.append(payload["action"])

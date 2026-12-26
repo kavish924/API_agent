@@ -123,7 +123,7 @@ repo's pinned version → the latest release) and the stored release notes for i
 - 2026-11-13 (spike): the `CHANGELOG.md` fallback is required (F1.14), not optional;
   gaps renumbered to F1.17. See `docs/spikes/2026-11-13-pre-phase-spike.md`.
 - Poll cadence: daily meets the 24-hour goal; hourly is cheap with ETags. Decide in
-  Phase 6 when Cloud Scheduler is set up.
+  Phase 6. Decided 2026-12-26: daily, by a Cron Trigger (spec 09).
 - 2026-11-13 (v3): the trigger is now the provider's release, not a bump PR. The range
   comes from the repo's pinned version, not from a PR diff. Polling returns from v1,
   with the release gate added.

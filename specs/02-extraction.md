@@ -121,8 +121,8 @@ it must not depend on any one run.
 - **Labels:** the five real-format notes are labelled by Claude from the real text and
   marked for human review. The 30-note set the spec asks for, labelled by a person
   before the model runs, is still to be built.
-- Which Vertex AI model (Claude or Gemini)? Decide by end of Phase 1 from eval
-  precision and cost per note.
+- Which Gemini model? Decide from eval precision and cost per note. (2026-12-11: Gemini
+  by API key, not Vertex AI.)
 - 2026-11-13 (spike): format-independent input, marker-is-not-a-verdict and
   dependency-change rules added (F2.11–F2.13). See
   `docs/spikes/2026-11-13-pre-phase-spike.md`.

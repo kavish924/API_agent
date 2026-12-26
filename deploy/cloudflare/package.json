@@ -1,0 +1,18 @@
+{
+  "name": "guardian-cloudflare",
+  "private": true,
+  "type": "module",
+  "workspaces": ["webhook", "worker"],
+  "scripts": {
+    "types": "npm run types --workspaces",
+    "check": "npm run check --workspaces",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "2.2.3",
+    "cf": "1.4.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "vitest": "5.1.2"
+  }
+}

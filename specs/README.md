@@ -47,7 +47,7 @@ spec drafted → reviewed → implemented → verified against acceptance criter
 | [`11-agent-fixer.md`](./11-agent-fixer.md) | Agent fixer: tools, budgets, step logging | FR5 | 4 | Implemented |
 | [`07-github-integration.md`](./07-github-integration.md) | GitHub App: installs, upgrade PR, issue fallback | FR7 | 5 | Implemented |
 | [`10-api-level-changes.md`](./10-api-level-changes.md) | API-level changes: deprecation notices | FR3 | 5 | Implemented |
-| [`09-gcp-deployment.md`](./09-gcp-deployment.md) | Deployment on Google Cloud | §7, §8 | 6 | Draft |
+| [`09-cloudflare-deployment.md`](./09-cloudflare-deployment.md) | Deployment on Cloudflare | §7, §8 | 6 | Draft |
 | [`08-evaluation.md`](./08-evaluation.md) | Evaluation harness and published results | §9, §11 | 1–7 | Draft |
 
 Cross-cutting rules (apply to **all** specs, from PRD v3 §7):
@@ -113,10 +113,10 @@ affected spec's "Open questions / decisions".
   affects the repo produces a draft upgrade PR; the issue fallback and closed-PR
   memory work; one deprecation notice produces a PR or issue end to end.
 
-### Phase 6 — Google Cloud (week 6)
-- Specs: [`09-gcp-deployment.md`](./09-gcp-deployment.md)
-- **Exit:** one script deploys everything; the daily poll runs from Cloud Scheduler; a
-  real release produces a PR through the deployed app; the metadata canary passes.
+### Phase 6 — Cloudflare (week 6)
+- Specs: [`09-cloudflare-deployment.md`](./09-cloudflare-deployment.md)
+- **Exit:** one script deploys everything; the daily poll runs from a Cron Trigger; a
+  real release produces a PR through the deployed app; the network canaries pass.
 
 ### Phase 7 — Prove it (week 7)
 - Specs: [`08-evaluation.md`](./08-evaluation.md)
@@ -124,8 +124,8 @@ affected spec's "Open questions / decisions".
   eval output; demo video recorded.
 
 Cut order if time runs short (PRD v3 §10): stripe-python first, then L3 test
-verification, then API-level auto-fix (report by issue only), then Cloud SQL (SQLite
-on the worker VM).
+verification, then API-level auto-fix (report by issue only), then the hosted
+database (SQLite backed up to R2).
 
 ---
 
@@ -147,7 +147,7 @@ flowchart LR
     S02 --> S10["10 API-level changes"]
     S04 --> S10
     S07 --> S10
-    S07 --> S09["09 GCP deployment"]
+    S07 --> S09["09 Cloudflare deployment"]
     S10 --> S09
     S09 --> S08["08 Evaluation"]
 ```
@@ -204,7 +204,7 @@ provider ships a change, cover API-level changes, and fix with a real agent.
 | Fixer | Codemods, then one LLM call (spec 05) | Codemods, then an agent with tools (new spec 11); single-shot kept as the eval baseline |
 | Change sources | SDK release notes only | Adds provider deprecation pages (new spec 10) |
 | Permissions | Contents, Pull requests, Metadata | Adds Issues; still no Workflows |
-| GCP | Cloud Run, Pub/Sub, worker VM | Adds Cloud Scheduler and a pause switch (spec 09) |
+| Hosting | GCP: Cloud Run, Pub/Sub, worker VM | Adds a schedule and a pause switch; moved to Cloudflare on 2026-12-26 (spec 09) |
 | Evaluation | Four evals | Adds the codemod vs single-shot vs agent comparison (spec 08) |
 | Timeline | 6 weeks | 7 weeks |
 

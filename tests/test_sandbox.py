@@ -1,6 +1,7 @@
-"""Docker sandbox (spec 06). Needs a Docker engine and PyPI access, so these tests run
-only with GUARDIAN_DOCKER_TESTS=1. The comparison logic is also unit-tested without
-Docker at the bottom."""
+"""The two-phase sandbox (spec 06). Needs containers and PyPI access, so these tests run
+only with GUARDIAN_DOCKER_TESTS=1 (the local Docker engine) or, inside the Cloudflare
+runner container, GUARDIAN_DOCKER_TESTS=cloudflare (`deploy/cloudflare/test-sandbox.sh`).
+The comparison logic is also unit-tested without containers at the bottom."""
 
 from __future__ import annotations
 
@@ -9,13 +10,16 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
+from guardian.sandbox.cloudflare import CloudflareSandbox
 from guardian.sandbox.docker import Checked, DockerSandbox, Limits, SandboxRun, _compare
 from guardian.verify.static import L0, L1, L2, L3, Verification
 
+BACKEND = os.environ.get("GUARDIAN_DOCKER_TESTS")
 docker = pytest.mark.skipif(
-    os.environ.get("GUARDIAN_DOCKER_TESTS") != "1", reason="set GUARDIAN_DOCKER_TESTS=1"
+    BACKEND not in ("1", "cloudflare"), reason="set GUARDIAN_DOCKER_TESTS=1"
 )
 
 APP = "def add(a: int, b: int) -> int:\n    return a + b\n"
@@ -30,8 +34,15 @@ def repo(root: Path, files: dict[str, str]) -> Path:
 
 
 @pytest.fixture(scope="module")
-def sandbox(tmp_path_factory: pytest.TempPathFactory) -> Iterator[DockerSandbox]:
-    box = DockerSandbox(tmp_path_factory.mktemp("sbx"), Limits(test_seconds=20))
+def sandbox(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[DockerSandbox | CloudflareSandbox]:
+    work, limits = tmp_path_factory.mktemp("sbx"), Limits(test_seconds=20)
+    box = (
+        CloudflareSandbox(work, httpx.Client(), limits)
+        if BACKEND == "cloudflare"
+        else DockerSandbox(work, limits)
+    )
     box.ensure_ready()
     yield box
     box.close()

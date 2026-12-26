@@ -1,13 +1,27 @@
 """Blob storage interface (spec 00 F0.7).
 
 Holds raw release notes, page snapshots, API-diff JSON and run output, byte for byte.
-The local-directory implementation is here; the Cloud Storage one is spec 09.
+The local-directory implementation is here; the R2 one is `guardian/cloud/adapters.py`
+(spec 09).
 """
 
 from __future__ import annotations
 
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Protocol
+
+
+def check_key(key: str) -> list[str]:
+    """The segments of a canonical forward-slash key; anything else is a ValueError."""
+    # Reject anything that could leave the store's root, and anything non-canonical
+    # (`a//b`, `./a`) that would give one blob two names. Check the raw segments:
+    # PurePosixPath would quietly normalise them.
+    if not key or "\\" in key or ":" in key:
+        raise ValueError(f"Invalid blob key: {key!r}")
+    segments = key.split("/")
+    if any(segment in ("", ".", "..") for segment in segments):
+        raise ValueError(f"Invalid blob key: {key!r}")
+    return segments
 
 
 class BlobStore(Protocol):
@@ -27,15 +41,7 @@ class LocalBlobStore:
         self.root = root
 
     def _path(self, key: str) -> Path:
-        # Keys are canonical forward-slash paths. Reject anything that could leave the
-        # root, and anything non-canonical (`a//b`, `./a`) that would give one blob two
-        # names. Check the raw segments: PurePosixPath would quietly normalise them.
-        if not key or "\\" in key or ":" in key:
-            raise ValueError(f"Invalid blob key: {key!r}")
-        segments = key.split("/")
-        if any(segment in ("", ".", "..") for segment in segments):
-            raise ValueError(f"Invalid blob key: {key!r}")
-        return self.root.joinpath(*PurePosixPath(key).parts)
+        return self.root.joinpath(*check_key(key))
 
     def put(self, key: str, data: bytes) -> str:
         path = self._path(key)

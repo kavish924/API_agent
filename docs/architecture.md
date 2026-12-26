@@ -24,19 +24,20 @@ flowchart LR
         OUT["Draft upgrade PR<br/>or issue"]
     end
 
-    subgraph GCP["API Change Guardian on GCP"]
-        APP["App service<br/>Cloud Run webhooks"]
-        SCH["Cloud Scheduler<br/>daily poll"]
-        Q["Pub/Sub<br/>poll and run jobs"]
-        subgraph VM["Worker (Compute Engine VM)"]
+    subgraph CF["API Change Guardian on Cloudflare"]
+        APP["Webhook Worker<br/>signature check"]
+        SCH["Cron Trigger<br/>daily poll"]
+        Q["Workflow<br/>one instance per job"]
+        subgraph RUN["Runner container"]
             W1["1 Watcher<br/>releases, API pages"] --> W2["2 Change records<br/>extract + API diff"] --> W3["3 Scanner<br/>libcst call sites"]
-            W3 --> W4["4 Fixer<br/>codemods · agent · AST guard"] --> W5["5 Sandbox runner<br/>Docker · L1 to L3"] --> W6["6 PR writer"]
+            W3 --> W4["4 Fixer<br/>codemods · agent · AST guard"] --> W5["5 Verifier<br/>L1 to L3"] --> W6["6 PR writer"]
         end
-        SQL[("Cloud SQL")]
-        GCS[("Cloud Storage")]
-        SM["Secret Manager"]
-        VAI["Vertex AI"]
+        SBX["Sandbox containers<br/>no secrets, PyPI only"]
+        R2[("R2 blobs")]
     end
+
+    NEON[("Neon Postgres")]
+    GEM["Gemini API"]
 
     PYPI["PyPI"]
     DOCS["Provider docs<br/>deprecation pages"]
@@ -48,19 +49,20 @@ flowchart LR
     DOCS --> W1
     REPO -->|clone| W3
     W6 -->|open PR| OUT
-    VM --> SQL
-    VM --> GCS
-    VM --> SM
-    VM --> VAI
-    VM --> PYPI
+    W5 --> SBX --> PYPI
+    RUN --> R2
+    RUN --> NEON
+    RUN --> GEM
+    RUN --> PYPI
 ```
 
-**Components:** scheduler (Cloud Scheduler), webhook service (Cloud Run), job queue
-(Pub/Sub), and one worker (Compute Engine VM) that runs the watcher, change-record
-builder, scanner, fixer, sandbox runner and PR writer.
+**Components:** a schedule (Cron Trigger), a webhook Worker, jobs (one Workflow instance
+each), one runner container that runs the watcher, change-record builder, scanner, fixer,
+verifier and PR writer, and sandbox containers that run repo code.
 
-The webhook service only checks the signature and publishes a job. The worker is the
-only part that reaches the database, storage, the LLM, GitHub, PyPI and provider pages.
+The webhook only checks the signature and starts a job. The runner is the only part that
+reaches the database, storage, the LLM, GitHub and provider pages. Repo code runs only in
+the sandbox containers, which hold no secrets.
 
 ---
 
@@ -85,12 +87,12 @@ flowchart TB
         LIBCST["libcst<br/>scanner + codemods"]
         AGENT["Agent fixer<br/>bounded tools"]
         GUARD["AST guard"]
-        SBX["Docker sandbox"]
+        SBX["Sandbox<br/>local Docker / Cloudflare containers"]
     end
     subgraph Interfaces["Swappable interfaces"]
-        DB[("Database<br/>SQLite / Cloud SQL")]
-        QUEUE["Job queue<br/>in-process / Pub/Sub"]
-        BLOB[("Blob store<br/>local dir / Cloud Storage")]
+        DB[("Database<br/>SQLite / Neon Postgres")]
+        QUEUE["Job queue<br/>in-process / Workflows"]
+        BLOB[("Blob store<br/>local dir / R2")]
     end
 
     SCHED --> QUEUE
@@ -112,7 +114,7 @@ flowchart TB
     POLL --> BLOB
 ```
 
-The three interfaces at the bottom are why the same code runs on a laptop and on GCP.
+The three interfaces at the bottom are why the same code runs on a laptop and on Cloudflare.
 
 ---
 
@@ -121,13 +123,13 @@ The three interfaces at the bottom are why the same code runs on a laptop and on
 ```mermaid
 sequenceDiagram
     autonumber
-    participant SCH as Cloud Scheduler
-    participant Q as Pub/Sub
-    participant WK as Worker
+    participant SCH as Cron Trigger
+    participant Q as Jobs Workflow
+    participant WK as Runner
     participant SRC as Provider sources
-    participant LLM as Vertex AI
+    participant LLM as Gemini
     participant GH as GitHub
-    participant SB as Docker sandbox
+    participant SB as Sandbox
 
     SCH->>Q: poll job (daily)
     Q->>WK: Deliver poll
@@ -136,7 +138,7 @@ sequenceDiagram
     WK->>LLM: Extract change records (no tools, schema only)
     WK->>WK: Evidence check · API diff vs previous release
     alt No breaking or deprecating change
-        WK->>Q: Ack (release gate: no runs)
+        WK->>Q: Done (release gate: no runs)
     else Passes the gate
         WK->>Q: One run job per installed repo
     end
@@ -144,7 +146,7 @@ sequenceDiagram
     Q->>WK: Deliver run (one repo)
     WK->>GH: Read dependency files on the default branch
     alt Package not used, not pinned, or up to date
-        WK->>Q: Ack (run ends silently)
+        WK->>Q: Done (run ends silently)
     else Pinned version is behind
         WK->>WK: Notes for (pinned, latest] · API diff · confidence
         WK->>GH: Clone default branch head
@@ -341,10 +343,10 @@ flowchart LR
 | Agent runs away in a loop or runs up cost | Step, proposal, token and time budget per finding; per-run cost cap |
 | Agent reaches outside the repo | No shell, network, GitHub or write tools; path checks reject escapes and symlinks |
 | PR branch runs in the repo's own CI, which may hold secrets | Same AST guard; no Workflows permission; issue-only mode pushes nothing |
-| Repo code attacks the host during install or tests | Docker, non-root, no secrets, PyPI-only network for install, no network for run, CPU and time limits |
-| Sandbox reads the VM's service-account token from the metadata server | Firewall rule blocks 169.254.169.254 from the Docker networks; minimum roles on the worker's service account |
-| Leaked or over-broad cloud credentials | Separate service accounts for the webhook service and the worker; secrets only in Secret Manager |
-| Forged or flooding webhooks | Signature check on every request; Cloud Run max instances capped |
+| Repo code attacks the host during install or tests | A separate container per environment: no secrets, PyPI-only network for install, no network for run, CPU, memory and time limits. The local Docker sandbox also drops root and every capability |
+| Sandbox reaches a metadata server or the service's own gateways | It has no Internet access, and only the PyPI hostnames resolve; checked by canaries in both phases |
+| Leaked or over-broad cloud credentials | Two Workers split by privilege: the webhook holds only its own secret; the runner holds no Cloudflare credentials; secrets only in Worker secrets |
+| Forged or flooding webhooks | Signature check on every request; the webhook can only start installation-event jobs; Workers spending limit |
 
 The structural defence is what a model's output is allowed to do, not what the prompt
 asks of it. Residual risk: the AST guard narrows what a model-written diff can do but
@@ -354,34 +356,33 @@ does not prove it harmless. Repos with sensitive CI secrets should use issue-onl
 
 ## 7. Deployment view
 
-### On GCP
+### On Cloudflare
 
 ```text
-   Cloud Scheduler ── daily poll ──┐                GitHub
-                                   │      webhook (signed)    REST API (installation token)
-                                   │            │                       ▲
-                                   ▼            ▼                       │
-                           ┌──────────────────────────┐   ┌──────────────────┐
-                           │ Pub/Sub topic            │◄──│ Cloud Run        │
-                           │  jobs: poll · run · event│   │ App service      │
-                           │  (+ dead-letter topic)   │   └──────────────────┘
-                           └───────┬──────────▲───────┘
-                              pull │          │ publish run jobs (fan-out)
-                                   ▼          │
-   ┌────────────────────────── Compute Engine VM ──────────────────────────────┐
-   │  worker (systemd)  ──►  pipeline.poll / pipeline.run                      │
-   │        │                                                                  │
-   │        └──►  Docker sandbox:  install net (PyPI-only proxy) │ run (no net) │
-   │              firewall: sandbox networks ✕ 169.254.169.254                 │
-   └───────┬──────────────┬──────────────┬──────────────┬─────────────────────┘
-           ▼              ▼              ▼              ▼
-       Cloud SQL    Cloud Storage  Secret Manager   Vertex AI
+   Cron Trigger ── daily poll ──┐                 GitHub
+                                │      webhook (signed) │      ▲ REST API (installation token)
+                                │                       ▼      │
+                                │   ┌───────────────────────┐  │
+                                │   │ guardian-webhook      │  │
+                                │   │ public Worker         │  │
+                                │   └──────────┬────────────┘  │
+   ┌────────────────────────────┼──────────────┼─ guardian-worker (no public address) ─────┐
+   │                            ▼              ▼               │                           │
+   │            jobs Workflow: poll · run · event, 3 attempts  │                           │
+   │                     │ submit, then poll     ▲ fan-out     │                           │
+   │                     ▼                       │             │                           │
+   │            runner container ── pipeline.poll / pipeline.run ── KV: pause switch       │
+   │                     │                       │                                         │
+   │                     │ private gateway       └── R2: blobs                             │
+   │                     ▼                                                                 │
+   │            sandbox containers:  install (PyPI only)  │  checks (no network)           │
+   └───────────────────────────────────────────────────────────────────────────────────────┘
+        runner also reaches: Neon Postgres · Gemini · PyPI · provider pages
 ```
 
-- The worker is a VM because the sandbox must start containers with the network off,
-  and Cloud Run cannot start containers from inside a container.
-- One run at a time on the VM. The VM can be stopped between demos; Cloud Run scales
-  to zero.
+- Jobs are Workflow instances because a verification can outlast a 15-minute queue
+  consumer. The Workflow submits a job and polls it in short steps.
+- One job at a time in one runner, which stops when idle.
 - A pause switch stops every write to GitHub without a deploy.
 
 ### Local
@@ -391,4 +392,4 @@ guardian CLI ──► pipeline.poll / pipeline.run ──► SQLite · local bl
 ```
 
 No GitHub App and no cloud account are needed for local runs. Details →
-[`../specs/09-gcp-deployment.md`](../specs/09-gcp-deployment.md)
+[`../specs/09-cloudflare-deployment.md`](../specs/09-cloudflare-deployment.md)

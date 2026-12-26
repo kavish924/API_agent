@@ -18,6 +18,7 @@ import json
 import shutil
 import subprocess
 import uuid
+from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -75,11 +76,81 @@ def _docker(*args: str, timeout: int = 120, check: bool = True) -> subprocess.Co
     return done
 
 
-class DockerSandbox:
+def parse_result(stdout: str, stderr: str) -> dict[str, Any]:
+    """runner.py's JSON object (its last line of stdout), or an `error` entry."""
+    lines = stdout.strip().splitlines()
+    try:
+        result = json.loads(lines[-1]) if lines else {}
+    except json.JSONDecodeError:
+        result = {}
+    if not isinstance(result, dict) or not result:
+        return {"error": (stderr or stdout).strip()[-1000:]}
+    return result
+
+
+def parse_check(out: dict[str, Any]) -> Checked | dict[str, Any]:
+    if "tests" not in out:
+        return out
+    return Checked(
+        compile=list(out["compile"]),
+        lint=[(a, b, c) for a, b, c in out["lint"]],
+        types=[(a, int(b), c, d) for a, b, c, d in out["types"]],
+        tests=dict(out["tests"]),
+        lint_error=out.get("lint_error"),
+        types_error=out.get("types_error"),
+    )
+
+
+class Sandbox(ABC):
+    """Where the two phases run. A `volume` names one environment and its venv."""
+
+    method = "sandbox"
+
     def __init__(self, work_dir: Path, limits: Limits | None = None) -> None:
         self.work_dir = work_dir
         self.limits = limits or Limits()
         self._envs: dict[str, tuple[str, dict[str, Any]]] = {}
+
+    @abstractmethod
+    def ensure_ready(self) -> None: ...
+
+    @abstractmethod
+    def install(self, src: Path, volume: str, pins: Sequence[str] = ()) -> dict[str, Any]:
+        """Phase 1: build `volume` (a venv) from the repo at `src`, PyPI only."""
+
+    @abstractmethod
+    def check(self, src: Path, volume: str, files: Sequence[str]) -> Checked | dict[str, Any]:
+        """Phase 2: run the checks with no network. A dict means it did not finish."""
+
+    @abstractmethod
+    def remove_volume(self, volume: str) -> None: ...
+
+    def shared_environment(
+        self, src: Path, pins: Sequence[str], cache_key: str
+    ) -> tuple[str, dict[str, Any]]:
+        """A venv built once per `cache_key` and reused (see `environment_key`).
+
+        Only a successful install is kept: a failed or timed-out one (often a transient
+        PyPI or proxy error) is removed, so the next caller tries again.
+        """
+        if cache_key in self._envs:
+            return self._envs[cache_key]
+        volume = f"gsbx-env-{cache_key}"
+        installed = self.install(src, volume, pins)
+        if installed.get("ok"):
+            self._envs[cache_key] = (volume, installed)
+        else:
+            self.remove_volume(volume)
+        return volume, installed
+
+    def close(self) -> None:
+        for volume, _ in self._envs.values():
+            self.remove_volume(volume)
+        self._envs.clear()
+
+
+class DockerSandbox(Sandbox):
+    method = "Docker sandbox"
 
     # --- setup ------------------------------------------------------------------------
 
@@ -120,14 +191,7 @@ class DockerSandbox:
         except subprocess.TimeoutExpired:
             _docker("rm", "-f", name, check=False)
             return {"timeout": True}
-        lines = done.stdout.strip().splitlines()
-        try:
-            result: dict[str, Any] = json.loads(lines[-1]) if lines else {}
-        except json.JSONDecodeError:
-            result = {}
-        if not result:
-            result = {"error": (done.stderr or done.stdout).strip()[-1000:]}
-        return result
+        return parse_result(done.stdout, done.stderr)
 
     def install(self, src: Path, volume: str, pins: Sequence[str] = ()) -> dict[str, Any]:
         """Phase 1: build `volume` (a venv) from the repo at `src`, PyPI only."""
@@ -152,17 +216,7 @@ class DockerSandbox:
             "--mount", f"type=bind,source={src.resolve()},target=/src,readonly",
             "--mount", f"type=volume,source={volume},target=/venv,readonly",
         ]  # fmt: skip
-        out = self._run(flags, ["check", *files], self.limits.check_seconds)
-        if "tests" not in out:
-            return out
-        return Checked(
-            compile=list(out["compile"]),
-            lint=[(a, b, c) for a, b, c in out["lint"]],
-            types=[(a, int(b), c, d) for a, b, c, d in out["types"]],
-            tests=dict(out["tests"]),
-            lint_error=out.get("lint_error"),
-            types_error=out.get("types_error"),
-        )
+        return parse_check(self._run(flags, ["check", *files], self.limits.check_seconds))
 
     def probe(self, phase: str, urls: Sequence[str]) -> dict[str, Any]:
         """Security canary: what a container in `phase` can reach and see (F6.11)."""
@@ -176,29 +230,6 @@ class DockerSandbox:
 
     def remove_volume(self, volume: str) -> None:
         _docker("volume", "rm", "-f", volume, check=False)
-
-    def shared_environment(
-        self, src: Path, pins: Sequence[str], cache_key: str
-    ) -> tuple[str, dict[str, Any]]:
-        """A venv built once per `cache_key` and reused (see `environment_key`).
-
-        Only a successful install is kept: a failed or timed-out one (often a transient
-        PyPI or proxy error) is removed, so the next caller tries again.
-        """
-        if cache_key in self._envs:
-            return self._envs[cache_key]
-        volume = f"gsbx-env-{cache_key}"
-        installed = self.install(src, volume, pins)
-        if installed.get("ok"):
-            self._envs[cache_key] = (volume, installed)
-        else:
-            self.remove_volume(volume)
-        return volume, installed
-
-    def close(self) -> None:
-        for volume, _ in self._envs.values():
-            self.remove_volume(volume)
-        self._envs.clear()
 
 
 def _tree(dest: Path, repo: Path, files: Mapping[str, str]) -> Path:
@@ -256,7 +287,7 @@ def environment_key(src: Path, pins: Sequence[str]) -> str | None:
 class SandboxRun:
     """One repo at one base commit: `base` is built and checked once (spec 06)."""
 
-    sandbox: DockerSandbox
+    sandbox: Sandbox
     repo: Path
     base_pins: Sequence[str] = ()
     key: str = field(default_factory=lambda: uuid.uuid4().hex[:10])
@@ -297,7 +328,7 @@ class SandboxRun:
         report_only_lines: Mapping[str, Sequence[int]] | None = None,
     ) -> Verification:
         """Verify a patch (`path -> (before, after)`) to L0-L3 against `base`."""
-        result = Verification(level=L0, notes=[], method="Docker sandbox")
+        result = Verification(level=L0, notes=[], method=self.sandbox.method)
         base_volume, base_install = self._base()
         if not base_install.get("ok"):
             result.notes.append("could-not-install: base " + str(base_install.get("step", "")))
@@ -400,4 +431,4 @@ def _compare(
     return result
 
 
-__all__ = ["L0", "L1", "L2", "L3", "DockerSandbox", "SandboxError", "SandboxRun"]
+__all__ = ["L0", "L1", "L2", "L3", "DockerSandbox", "Sandbox", "SandboxError", "SandboxRun"]
